@@ -128,6 +128,7 @@ struct OrganizationProgressView: View {
                         ResultRow(title: "Files Processed", value: "\(results.processedFiles)")
                         ResultRow(title: "Files Moved", value: "\(results.movedFiles)")
                         ResultRow(title: "Skipped", value: "\(results.skippedFiles)")
+                        ResultRow(title: "Already There (identical)", value: "\(results.duplicateFiles)")
                         ResultRow(title: "Errors", value: "\(results.errorFiles)")
                         ResultRow(title: "Time Taken", value: results.timeTaken)
                     }

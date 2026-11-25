@@ -161,13 +161,18 @@ struct AIClassificationView: View {
             // Review Section: nothing has moved yet
             if awaitingConfirmation {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(plannedMoves.isEmpty
+                    Text(filesToMove == 0
                          ? "Nothing to move. Every file is already in its folder."
-                         : "Review: \(plannedMoves.count) files will be moved")
+                         : "Review: \(filesToMove) files will be moved")
                         .font(.headline)
                     Text("No files have been moved yet. Check the destinations below, then confirm.")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    if alreadyFiledCount > 0 {
+                        Text("\(alreadyFiledCount) files already have an identical copy in their destination. They will be left where they are, not copied again.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
 
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 6) {
@@ -180,9 +185,9 @@ struct AIClassificationView: View {
                                     Image(systemName: "arrow.right")
                                         .font(.caption2)
                                         .foregroundColor(.secondary)
-                                    Text(move.relativePath)
+                                    Text(move.existingCopy == nil ? move.relativePath : "already in \(move.relativePath)")
                                         .font(.caption)
-                                        .foregroundColor(.purple)
+                                        .foregroundColor(move.existingCopy == nil ? .purple : .orange)
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
                                     Text(String(format: "%.0f%%", move.classification.confidence * 100))
@@ -245,6 +250,7 @@ struct AIClassificationView: View {
                         ResultRow(title: "Files Processed", value: "\(results.processedFiles)")
                         ResultRow(title: "Files Moved", value: "\(results.movedFiles)")
                         ResultRow(title: "Skipped", value: "\(results.skippedFiles)")
+                        ResultRow(title: "Already There (identical)", value: "\(results.duplicateFiles)")
                         ResultRow(title: "Errors", value: "\(results.errorFiles)")
                         ResultRow(title: "Time Taken", value: results.timeTaken)
                     }
@@ -322,8 +328,8 @@ struct AIClassificationView: View {
                     }
                     .buttonStyle(.bordered)
 
-                    if !plannedMoves.isEmpty {
-                        Button("Move \(plannedMoves.count) Files") {
+                    if filesToMove > 0 {
+                        Button("Move \(filesToMove) Files") {
                             applyPlannedMoves()
                         }
                         .buttonStyle(.borderedProminent)
@@ -634,6 +640,9 @@ struct AIClassificationView: View {
                     if results.skippedFiles > 0 {
                         self.addActivity("Skipped \(results.skippedFiles) files (no longer at their original location)", type: .warning)
                     }
+                    if results.duplicateFiles > 0 {
+                        self.addActivity("Left \(results.duplicateFiles) files in place: an identical copy is already filed", type: .info)
+                    }
                     if results.errorFiles > 0 {
                         self.addActivity("\(results.errorFiles) files had errors", type: .error)
                     }
@@ -652,6 +661,9 @@ struct AIClassificationView: View {
             }
         }
     }
+
+    private var alreadyFiledCount: Int { plannedMoves.filter { $0.existingCopy != nil }.count }
+    private var filesToMove: Int { plannedMoves.count - alreadyFiledCount }
 
     private func cancelPlannedMoves() {
         let count = plannedMoves.count

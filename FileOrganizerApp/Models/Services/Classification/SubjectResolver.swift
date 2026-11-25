@@ -138,15 +138,20 @@ final class SubjectResolver {
         }
     }
 
+    /// "LAST, FIRST - anything.pdf" → "First Last".
+    ///
+    /// Only when both sides look like a personal name. Titles that merely contain a comma
+    /// ("Writing Cold Emails to Get Referrals, Interviews, and Jobs") used to be read as a
+    /// person and filed under Others/<title>/Career/…, repeating the category tree.
     private func extractLastCommaFirstName(from fileName: String) -> String? {
-        let base = (fileName as NSString).deletingPathExtension
-        guard let commaRange = base.range(of: ",") else { return nil }
-        let last = String(base[..<commaRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        var first = String(base[base.index(after: commaRange.lowerBound)...])
-        if let dash = first.range(of: " -") { first = String(first[..<dash.lowerBound]) }
-        first = first.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard last.count >= 2, first.count >= 2 else { return nil }
+        var base = (fileName as NSString).deletingPathExtension
+        if let dash = base.range(of: " -") { base = String(base[..<dash.lowerBound]) }
+        let parts = base.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let last = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard last.count >= 2, first.count >= 2,
+              Self.looksLikeNamePart(last), Self.looksLikeNamePart(first) else { return nil }
         let lastWords = last.split(separator: " ").map { $0.capitalized }.joined(separator: " ")
         let firstWords = first.replacingOccurrences(of: "-", with: " ")
             .split(separator: " ")
@@ -154,6 +159,25 @@ final class SubjectResolver {
             .joined(separator: " ")
         return "\(firstWords) \(lastWords)"
     }
+
+    /// 1–3 words of letters (plus - ' .), none of them a common title or document word.
+    private static func looksLikeNamePart(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: { $0 == " " })
+        guard (1...3).contains(words.count) else { return false }
+        let allowed = CharacterSet.letters.union(CharacterSet(charactersIn: "-'."))
+        for word in words {
+            guard word.unicodeScalars.allSatisfy(allowed.contains) else { return false }
+            if notNameWords.contains(word.lowercased()) { return false }
+        }
+        return true
+    }
+
+    private static let notNameWords: Set<String> = [
+        "a", "an", "and", "or", "the", "to", "of", "for", "in", "on", "with", "by", "at", "from", "vs",
+        "final", "draft", "copy", "report", "summary", "notes", "guide", "template", "version",
+        "interview", "interviews", "job", "jobs", "resume", "letter", "invoice", "receipt", "statement",
+        "tools", "plan", "review", "update", "part", "chapter", "volume", "edition", "inc", "llc", "ltd"
+    ]
 
     private func extractEstateName(from lowerName: String) -> String? {
         guard lowerName.contains("estate") else { return nil }

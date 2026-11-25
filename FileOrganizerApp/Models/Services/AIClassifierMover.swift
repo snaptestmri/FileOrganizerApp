@@ -10,6 +10,8 @@ struct PlannedMove: Identifiable {
     let destination: OrganizeDestination
     let targetFolder: URL
     let relativePath: String
+    /// Set when identical content is already in the target folder; this file will be left where it is.
+    var existingCopy: URL? = nil
 
     var fileName: String { source.lastPathComponent }
 }
@@ -110,7 +112,8 @@ class AIClassifierMover {
         progressCallback: @escaping (Int, Int, String, String?) -> Void,
         classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void
     ) async throws -> [PlannedMove] {
-        let files = try getAllFilesRecursively(from: sourceFolder)
+        // Skips hidden items, .app bundles and code-project folders (moving their files breaks them).
+        let files = FileScanning.organizableFiles(in: sourceFolder)
 
         var fileMetadata: [(URL, FileMetadata)] = []
         for file in files {
@@ -154,18 +157,22 @@ class AIClassifierMover {
                 classificationCallback(metadata, classification, destination)
 
                 // Already in the right folder: nothing to do.
-                if fileURL.deletingLastPathComponent().standardizedFileURL == targetFolder.standardizedFileURL {
+                if FileScanning.isSameFolder(fileURL.deletingLastPathComponent(), targetFolder) {
                     continue
                 }
 
-                plan.append(PlannedMove(
+                var move = PlannedMove(
                     source: fileURL,
                     metadata: metadata,
                     classification: classification,
                     destination: destination,
                     targetFolder: targetFolder,
                     relativePath: relativePath
-                ))
+                )
+                if case .identicalExists(let existing) = FileScanning.placement(of: fileURL, in: targetFolder) {
+                    move.existingCopy = existing
+                }
+                plan.append(move)
             }
         }
         return plan
@@ -185,6 +192,7 @@ class AIClassifierMover {
         var moved = 0
         var skipped = 0
         var errors = 0
+        var duplicates = 0
 
         for (i, item) in plan.enumerated() {
             progressCallback(i + 1, plan.count, item.fileName)
@@ -192,14 +200,27 @@ class AIClassifierMover {
                 skipped += 1
                 continue
             }
+            // Re-checked here: an earlier file in this same run may have just put identical content there.
+            let target: URL
+            switch FileScanning.placement(of: item.source, in: item.targetFolder) {
+            case .identicalExists:
+                duplicates += 1
+                continue
+            case .moveTo(let url):
+                target = url
+            }
             do {
+                // Create the folder only now, for a file that is about to arrive.
                 try fm.createDirectory(at: item.targetFolder, withIntermediateDirectories: true)
-                let target = Self.uniqueDestination(for: item.fileName, in: item.targetFolder)
                 try fm.moveItem(at: item.source, to: target)
                 log.entries.append(.init(from: item.source.path, to: target.path))
                 moved += 1
+                // Don't leave behind source folders this move emptied.
+                FileScanning.removeEmptyFolders(from: item.source.deletingLastPathComponent(), upTo: sourceFolder)
             } catch {
                 errors += 1
+                // Don't leave behind a folder made for a file that never arrived.
+                FileScanning.removeEmptyFolders(from: item.targetFolder, upTo: sourceFolder)
                 print("Error moving file \(item.fileName): \(error.localizedDescription)")
             }
         }
@@ -211,7 +232,8 @@ class AIClassifierMover {
             movedFiles: moved,
             skippedFiles: skipped,
             errorFiles: errors,
-            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime))
+            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime)),
+            duplicateFiles: duplicates
         )
         return (results, logURL)
     }
@@ -243,7 +265,7 @@ class AIClassifierMover {
                 try fm.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fm.moveItem(at: current, to: original)
                 restored += 1
-                removeIfEmpty(current.deletingLastPathComponent(), stopAt: URL(fileURLWithPath: log.sourceFolder))
+                FileScanning.removeEmptyFolders(from: current.deletingLastPathComponent(), upTo: URL(fileURLWithPath: log.sourceFolder))
             } catch {
                 errors += 1
                 remaining.append(entry)
@@ -284,65 +306,12 @@ class AIClassifierMover {
             movedFiles: applied.movedFiles,
             skippedFiles: applied.skippedFiles,
             errorFiles: applied.errorFiles,
-            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime))
+            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime)),
+            duplicateFiles: applied.duplicateFiles
         )
     }
 
     // MARK: - Helpers
-
-    /// `name.ext`, or `name_<timestamp>.ext` when that name is already taken.
-    static func uniqueDestination(for fileName: String, in folder: URL) -> URL {
-        let candidate = folder.appendingPathComponent(fileName)
-        guard FileManager.default.fileExists(atPath: candidate.path) else { return candidate }
-
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
-        if let dot = fileName.lastIndex(of: "."), dot != fileName.startIndex {
-            let ext = fileName[fileName.index(after: dot)...]
-            let base = fileName[..<dot]
-            return folder.appendingPathComponent("\(base)_\(timestamp).\(ext)")
-        }
-        return folder.appendingPathComponent("\(fileName)_\(timestamp)")
-    }
-
-    /// Remove folders the run created and undo emptied, walking up but never past `stopAt`.
-    private static func removeIfEmpty(_ folder: URL, stopAt root: URL) {
-        let fm = FileManager.default
-        var dir = folder.standardizedFileURL
-        let rootPath = root.standardizedFileURL.path
-        while dir.path.hasPrefix(rootPath + "/") {
-            let contents = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? ["?"]
-            guard contents.allSatisfy({ $0 == ".DS_Store" }) else { return }
-            try? fm.removeItem(at: dir)
-            dir = dir.deletingLastPathComponent()
-        }
-    }
-
-    /// Recursively get all files from a directory and its subdirectories (hidden items skipped).
-    private func getAllFilesRecursively(from folderURL: URL) throws -> [URL] {
-        let fileManager = FileManager.default
-        var allFiles: [URL] = []
-
-        func scanDirectory(_ url: URL) throws {
-            let contents = try fileManager.contentsOfDirectory(
-                at: url,
-                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            for item in contents {
-                let resourceValues = try? item.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-                if resourceValues?.isRegularFile == true {
-                    allFiles.append(item)
-                } else if resourceValues?.isDirectory == true {
-                    try scanDirectory(item)
-                }
-            }
-        }
-
-        try scanDirectory(folderURL)
-        return allFiles
-    }
 
     private func formatTimeInterval(_ interval: TimeInterval) -> String {
         if interval < 1 {

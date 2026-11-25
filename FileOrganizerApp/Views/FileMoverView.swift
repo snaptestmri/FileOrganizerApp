@@ -165,6 +165,7 @@ struct FileMoverView: View {
                         ResultRow(title: "Files Processed", value: "\(results.processedFiles)")
                         ResultRow(title: "Files Moved", value: "\(results.movedFiles)")
                         ResultRow(title: "Skipped", value: "\(results.skippedFiles)")
+                        ResultRow(title: "Already There (identical)", value: "\(results.duplicateFiles)")
                         ResultRow(title: "Errors", value: "\(results.errorFiles)")
                         ResultRow(title: "Time Taken", value: results.timeTaken)
                     }
@@ -284,4 +285,6 @@ struct FileMoveResults {
     let skippedFiles: Int
     let errorFiles: Int
     let timeTaken: String
+    /// Files left in place because an identical copy is already at the destination.
+    var duplicateFiles: Int = 0
 }
