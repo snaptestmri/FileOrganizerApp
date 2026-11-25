@@ -87,10 +87,10 @@ html { scroll-behavior: smooth; }
     <h1>File Organizer Blueprint</h1>
     <p class="lede">Design, flow and decision diagrams worked out from the Swift source, not the existing docs. Every branch shown here matches a real <code>if</code>, <code>guard</code> or <code>switch</code> in the code. The source file for each one is listed under its figure.</p>
     <div class="meta">
-      <span class="chip">47 Swift files · ~9k LOC</span>
+      <span class="chip">47 Swift files · ~9.3k LOC</span>
       <span class="chip">6 categories · 36 subfolders</span>
       <span class="chip">4 classifier backends</span>
-      <span class="chip">read 2026-11-25</span>
+      <span class="chip">as of commit 533b9e8</span>
     </div>
   </header>
 
@@ -137,7 +137,7 @@ flowchart TB
   end
   subgraph SVC["Mover services"]
     FM["FileMover<br/>keyword match"]
-    AIM["AIClassifierMover<br/>batches of 10"]
+    AIM["AIClassifierMover<br/>plan · apply · undo"]
     ICM["iCloudFileManager<br/>stub"]
   end
   subgraph CLS["Classification pipeline"]
@@ -164,6 +164,7 @@ flowchart TB
     TEL["TelemetryService"]
   end
   FSDISK[("Source folder<br/>on disk")]
+  MLOG[(".fileorganizer/<br/>moves-*.json")]
 
   CV --> FSV & KMV & DCV & SV & ICV
   FSV --> OPV & AICV
@@ -183,11 +184,12 @@ flowchart TB
   OP --> PS
   FM --> FSDISK
   AIM --> FSDISK
+  AIM --> MLOG
   DCV --> FSDISK
 </pre></div>
       <div class="notes">
         <div><b>One seam for AI.</b> All backends implement <code>generateCompletion(prompt:) async throws -> String</code>. Choosing "Fallback" just injects <code>FailingLLMService</code>, so the rule engine runs through the same failure path the real backends use.</div>
-        <div><b>The destination is computed in-place.</b> Both movers set <code>baseTargetFolder = sourceFolder</code>, so files are reorganised into subfolders of the folder you picked.</div>
+        <div><b>Files are organised in place.</b> Both movers set <code>baseTargetFolder = sourceFolder</code>, so files go into subfolders of the folder you picked. The AI mover also writes its move log there, in a hidden <code>.fileorganizer/</code> folder that later scans skip.</div>
         <div><b>Privacy boundary.</b> <code>FileMetadata.fullPath</code> is always <code>nil</code>. LLMs get the name, extension, parent folder, siblings and a 500-character preview.</div>
       </div>
       <span class="src">Models/Services/**, Views/ContentView.swift, Views/AIClassificationView.swift</span>
@@ -195,7 +197,7 @@ flowchart TB
 
     <section class="fig" id="classes">
       <div class="fighead"><span class="fignum">FIG 02</span><h2>Core types</h2><span class="kind">class diagram</span></div>
-      <p>The data passed between stages. A file becomes <code>FileMetadata</code>, then a <code>ClassificationResult</code> for the domain, then an <code>OrganizeDestination</code> that adds the owner and the region.</p>
+      <p>The data passed between stages. A file becomes <code>FileMetadata</code>, then a <code>ClassificationResult</code> for the domain, then an <code>OrganizeDestination</code> that adds the owner and the region. The AI mover wraps each destination in a <code>PlannedMove</code> for review, and records each completed move in a <code>MoveLog</code> so Undo can reverse it.</p>
       <div class="diagram"><pre class="mermaid">
 classDiagram
   direction LR
@@ -262,6 +264,33 @@ classDiagram
     category
     subfolder
   }
+  class AIClassifierMover {
+    +planMoves() [PlannedMove]
+    +applyMoves(plan) results, logURL
+    +undo(logAt)$ UndoResults
+  }
+  class PlannedMove {
+    source
+    targetFolder
+    relativePath
+  }
+  class MoveLog {
+    createdAt
+    sourceFolder
+    entries [from, to]
+    +latest(in)$
+  }
+  class UndoResults {
+    restored
+    missing
+    conflicts
+    errors
+  }
+  AIClassifierMover --> FileClassificationManager
+  AIClassifierMover ..> PlannedMove : plans
+  AIClassifierMover ..> MoveLog : writes
+  AIClassifierMover ..> UndoResults : undo returns
+  PlannedMove *-- OrganizeDestination
   LLMService <|.. OllamaLLMService
   LLMService <|.. OpenAILLMService
   LLMService <|.. AnthropicLLMService
@@ -351,7 +380,10 @@ flowchart LR
   P -->|yes| M{Mode}
   M -->|keywords| OPV[OrganizationProgressView sheet]
   M -->|ai| AIV[AIClassificationView sheet]
-  AIV --> CSV[Results + CSV export]
+  AIV -->|Classify and Preview| RV[Review planned moves]
+  RV -->|Cancel| AIV
+  RV -->|Move N Files| RES[Results · CSV export]
+  RES -->|Undo These Moves| UNDO[Files restored]
 </pre></div>
       <span class="src">Views/ContentView.swift, Views/FolderSelectionView.swift</span>
     </section>
@@ -387,7 +419,7 @@ flowchart TD
 
     <section class="fig" id="seq">
       <div class="fighead"><span class="fignum">FIG 06</span><h2>One file, in sequence</h2><span class="kind">sequence</span></div>
-      <p>The calls made for one file when the LLM's answer is accepted. The fallback branch is drawn as the alternative.</p>
+      <p>The calls made for one file, from classification through the move. The fallback branch is drawn as the alternative. Nothing is written to disk until you press <b>Move N Files</b>.</p>
       <div class="diagram"><pre class="mermaid">
 sequenceDiagram
   autonumber
@@ -400,7 +432,7 @@ sequenceDiagram
   participant F as FallbackClassifier
   participant O as OrganizePlanner
   participant D as Disk
-  V->>M: runWithProgress
+  V->>M: planMoves
   M->>X: extract(url, preview 500)
   X-->>M: metadata + detectedIntent
   M->>C: classifyFiles(batch)
@@ -419,8 +451,16 @@ sequenceDiagram
   C-->>M: ClassificationResult
   M->>O: plan(metadata, result, profile)
   O-->>M: OrganizeDestination
-  M-->>V: progress + classification
+  M-->>V: PlannedMove list
+  Note over V: User reviews, then Move N Files
+  V->>M: applyMoves(plan)
   M->>D: createDirectory + moveItem
+  M->>D: write .fileorganizer/moves-*.json
+  M-->>V: results + log URL
+  opt Undo These Moves
+    V->>M: undo(logAt)
+    M->>D: move back, never overwrite
+  end
 </pre></div>
       <div class="notes">
         <div><b>Unused input.</b> <code>preCategory</code> is computed and passed to <code>buildPrompt</code>, but <code>buildPersonalDomainPrompt</code> ignores it.</div>
