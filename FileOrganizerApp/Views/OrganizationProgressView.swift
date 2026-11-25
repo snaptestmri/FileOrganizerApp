@@ -16,6 +16,9 @@ struct OrganizationProgressView: View {
     @State private var errorMessage = ""
     @State private var activities: [ActivityLog] = []
     @State private var canDismiss = false
+    /// Last dry run: every file with its current and proposed location. Nothing moved.
+    @State private var dryRun: DryRunReport?
+    @State private var isDryRunning = false
     
     var body: some View {
         VStack(spacing: 20) {
@@ -138,15 +141,29 @@ struct OrganizationProgressView: View {
                 .cornerRadius(12)
             }
             
+            if let dryRun, !isRunning, !showResults {
+                DryRunListView(report: dryRun)
+                    .padding()
+                    .background(Color.purple.opacity(0.06))
+                    .cornerRadius(12)
+            }
+
             Spacer()
             
             // Action Buttons
             HStack(spacing: 16) {
                 if !isRunning && !showResults {
-                    Button("Start Organization") {
+                    Button(isDryRunning ? "Checking…" : (dryRun == nil ? "Dry Run" : "Refresh Dry Run")) {
+                        startDryRun()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isDryRunning)
+
+                    Button(dryRun.map { "Move \($0.moveCount) Files" } ?? "Start Organization") {
                         startOrganization()
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(isDryRunning || dryRun?.moveCount == 0)
                 }
                 
                 if isRunning {
@@ -175,6 +192,26 @@ struct OrganizationProgressView: View {
         }
     }
     
+    /// Work out where every file would go under the keyword rules, without moving anything.
+    private func startDryRun() {
+        guard !keywordStore.keywords.isEmpty else {
+            showError(message: "No keyword rules found. Please add rules in the Keyword Manager.")
+            return
+        }
+        isDryRunning = true
+        let rules = keywordStore.keywords
+        let mover = FileMover(sourceFolder: URL(fileURLWithPath: folderPath))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let report = mover.dryRun(with: rules)
+            DispatchQueue.main.async {
+                self.dryRun = report
+                self.isDryRunning = false
+                self.canDismiss = true
+                self.addActivity("Dry run: \(report.moveCount) of \(report.rows.count) files would move. Nothing was moved.", type: .info)
+            }
+        }
+    }
+
     private func startOrganization() {
         guard !keywordStore.keywords.isEmpty else {
             showError(message: "No keyword rules found. Please add rules in the Keyword Manager.")

@@ -112,6 +112,17 @@ class AIClassifierMover {
         progressCallback: @escaping (Int, Int, String, String?) -> Void,
         classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void
     ) async throws -> [PlannedMove] {
+        try await planWithDryRun(progressCallback: progressCallback, classificationCallback: classificationCallback).plan
+    }
+
+    /// Dry run: classify every file and report its name, current location and proposed
+    /// location, plus the moves a real run would make. Nothing is moved or created.
+    func planWithDryRun(
+        progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
+    ) async throws -> (plan: [PlannedMove], report: DryRunReport) {
+        var planner = DryRunPlanner(sourceFolder: sourceFolder)
+        var report = DryRunReport(sourceFolder: sourceFolder, createdAt: Date(), rows: [])
         // Skips hidden items, .app bundles and code-project folders (moving their files breaks them).
         let files = FileScanning.organizableFiles(in: sourceFolder)
 
@@ -156,10 +167,22 @@ class AIClassifierMover {
                 progressCallback(processed, totalFiles, fileURL.lastPathComponent, relativePath)
                 classificationCallback(metadata, classification, destination)
 
+                let (action, landing) = planner.decide(source: fileURL, targetFolder: targetFolder)
+                report.rows.append(DryRunRow(
+                    fileName: fileURL.lastPathComponent,
+                    currentLocation: planner.relativeFolder(of: fileURL.deletingLastPathComponent()),
+                    proposedLocation: planner.relativeFolder(of: landing.deletingLastPathComponent()),
+                    proposedName: landing.lastPathComponent,
+                    action: action,
+                    category: classification.category,
+                    subfolder: classification.subfolder,
+                    confidence: classification.confidence,
+                    method: classification.method.rawValue,
+                    reason: classification.reasoning
+                ))
+
                 // Already in the right folder: nothing to do.
-                if FileScanning.isSameFolder(fileURL.deletingLastPathComponent(), targetFolder) {
-                    continue
-                }
+                if action == .noChange { continue }
 
                 var move = PlannedMove(
                     source: fileURL,
@@ -169,13 +192,11 @@ class AIClassifierMover {
                     targetFolder: targetFolder,
                     relativePath: relativePath
                 )
-                if case .identicalExists(let existing) = FileScanning.placement(of: fileURL, in: targetFolder) {
-                    move.existingCopy = existing
-                }
+                if action == .alreadyThere { move.existingCopy = landing }
                 plan.append(move)
             }
         }
-        return plan
+        return (plan, report)
     }
 
     // MARK: - Apply

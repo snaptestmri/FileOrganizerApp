@@ -10,6 +10,37 @@ struct FileMover {
         self.baseTargetFolder = sourceFolder
     }
 
+    /// Dry run: for every file, the name, current location and proposed location under
+    /// the keyword rules. Nothing is moved or created.
+    func dryRun(with keywords: [KeywordEntry]) -> DryRunReport {
+        var planner = DryRunPlanner(sourceFolder: sourceFolder)
+        var report = DryRunReport(sourceFolder: sourceFolder, createdAt: Date(), rows: [])
+        for file in FileScanning.organizableFiles(in: sourceFolder) {
+            let lowerName = file.lastPathComponent.lowercased()
+            let current = planner.relativeFolder(of: file.deletingLastPathComponent())
+            guard let rule = keywords.first(where: { lowerName.contains($0.keyword.lowercased()) }) else {
+                report.rows.append(DryRunRow(fileName: file.lastPathComponent, currentLocation: current,
+                                             proposedLocation: current, proposedName: file.lastPathComponent,
+                                             action: .noRule))
+                continue
+            }
+            let target = baseTargetFolder.appendingPathComponent(rule.category).appendingPathComponent(rule.subfolder)
+            let (action, landing) = planner.decide(source: file, targetFolder: target)
+            report.rows.append(DryRunRow(
+                fileName: file.lastPathComponent,
+                currentLocation: current,
+                proposedLocation: planner.relativeFolder(of: landing.deletingLastPathComponent()),
+                proposedName: landing.lastPathComponent,
+                action: action,
+                category: rule.category,
+                subfolder: rule.subfolder,
+                method: "keyword",
+                reason: "filename contains \"\(rule.keyword)\""
+            ))
+        }
+        return report
+    }
+
     /// Organize without progress reporting. Same rules as `runWithProgress`.
     func run(with keywords: [KeywordEntry]) {
         _ = try? runWithProgress(with: keywords) { _, _, _ in }

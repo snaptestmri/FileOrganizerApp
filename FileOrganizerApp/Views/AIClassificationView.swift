@@ -24,6 +24,8 @@ struct AIClassificationView: View {
     @State private var showExportSuccess = false
     /// Moves worked out by the classify step; nothing has moved while this is non-empty and unconfirmed.
     @State private var plannedMoves: [PlannedMove] = []
+    /// Dry run of the last classification: every file with its current and proposed location.
+    @State private var dryRun: DryRunReport?
     @State private var awaitingConfirmation = false
     @State private var activeMover: AIClassifierMover?
     @State private var lastLogURL: URL?
@@ -158,49 +160,15 @@ struct AIClassificationView: View {
                 .cornerRadius(12)
             }
 
-            // Review Section: nothing has moved yet
-            if awaitingConfirmation {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(filesToMove == 0
-                         ? "Nothing to move. Every file is already in its folder."
-                         : "Review: \(filesToMove) files will be moved")
-                        .font(.headline)
-                    Text("No files have been moved yet. Check the destinations below, then confirm.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    if alreadyFiledCount > 0 {
-                        Text("\(alreadyFiledCount) files already have an identical copy in their destination. They will be left where they are, not copied again.")
+            // Review Section: dry run, nothing has moved yet
+            if awaitingConfirmation, let dryRun {
+                VStack(alignment: .leading, spacing: 8) {
+                    DryRunListView(report: dryRun)
+                    if filesToMove == 0 {
+                        Text("Nothing to move. Every file is already in place or already has an identical copy filed.")
                             .font(.caption)
-                            .foregroundColor(.orange)
+                            .foregroundColor(.secondary)
                     }
-
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(plannedMoves) { move in
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(move.fileName)
-                                        .font(.caption)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Image(systemName: "arrow.right")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                    Text(move.existingCopy == nil ? move.relativePath : "already in \(move.relativePath)")
-                                        .font(.caption)
-                                        .foregroundColor(move.existingCopy == nil ? .purple : .orange)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(String(format: "%.0f%%", move.classification.confidence * 100))
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundColor(move.classification.confidence < 0.6 ? .orange : .secondary)
-                                }
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .frame(maxHeight: 220)
-                    .background(Color(NSColor.controlBackgroundColor))
-                    .cornerRadius(8)
                 }
                 .padding()
                 .background(Color.purple.opacity(0.06))
@@ -315,7 +283,7 @@ struct AIClassificationView: View {
             // Action Buttons
             HStack(spacing: 16) {
                 if !isRunning && !showResults && !awaitingConfirmation {
-                    Button("Classify and Preview") {
+                    Button("Dry Run") {
                         startClassification()
                     }
                     .buttonStyle(.borderedProminent)
@@ -546,6 +514,7 @@ struct AIClassificationView: View {
         }
 
         plannedMoves = []
+        dryRun = nil
         awaitingConfirmation = false
         lastLogURL = nil
         undoSummary = nil
@@ -562,7 +531,7 @@ struct AIClassificationView: View {
         runTask = Task {
             do {
                 // Step 1: classify only. No file is moved until the user confirms.
-                let plan = try await mover.planMoves(
+                let (plan, report) = try await mover.planWithDryRun(
                     progressCallback: { current, total, fileName, classification in
                         Task { @MainActor in
                             self.processedFiles = current
@@ -587,8 +556,9 @@ struct AIClassificationView: View {
                     self.isRunning = false
                     self.canDismiss = true
                     self.plannedMoves = plan
+                    self.dryRun = report
                     self.awaitingConfirmation = true
-                    self.addActivity("Classification finished. \(plan.count) files ready to move — review and confirm.", type: .success)
+                    self.addActivity("Dry run ready: \(report.moveCount) of \(report.rows.count) files would move. Review, export, or confirm.", type: .success)
                 }
             } catch is CancellationError {
                 await MainActor.run {
@@ -663,7 +633,7 @@ struct AIClassificationView: View {
     }
 
     private var alreadyFiledCount: Int { plannedMoves.filter { $0.existingCopy != nil }.count }
-    private var filesToMove: Int { plannedMoves.count - alreadyFiledCount }
+    private var filesToMove: Int { dryRun?.moveCount ?? (plannedMoves.count - alreadyFiledCount) }
 
     private func cancelPlannedMoves() {
         let count = plannedMoves.count
