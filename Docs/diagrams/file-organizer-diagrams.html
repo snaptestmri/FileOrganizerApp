@@ -1,0 +1,710 @@
+<title>File Organizer Blueprint</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: a technical blueprint — sticky section index on wide screens, one long column of numbered figures, each figure = caption + diagram + "read from code" notes. */
+:root {
+  --bg: #f5f7f8;
+  --surface: #ffffff;
+  --fg: #172026;
+  --muted: #5b6b75;
+  --line: #d5dde2;
+  --accent: #0f6c7a;
+  --accent-soft: #e2f1f3;
+  --warn: #9a5b00;
+  --warn-soft: #fdf1dc;
+  --bad: #a3282f;
+  --bad-soft: #fbe6e7;
+  --display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1518; --surface: #162026; --fg: #e3eaee; --muted: #93a4ae; --line: #2a3840;
+    --accent: #5cc3d1; --accent-soft: #15343a; --warn: #f0b660; --warn-soft: #3a2c14; --bad: #f08a90; --bad-soft: #3d1c1f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1518; --surface: #162026; --fg: #e3eaee; --muted: #93a4ae; --line: #2a3840;
+  --accent: #5cc3d1; --accent-soft: #15343a; --warn: #f0b660; --warn-soft: #3a2c14; --bad: #f08a90; --bad-soft: #3d1c1f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 40px; padding-block: 40px 80px; }
+@media (max-width: 860px) { .wrap { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-block: 24px 60px; } nav.index { position: static !important; } }
+header.top { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 24px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--display); font-size: clamp(28px, 4vw, 40px); line-height: 1.1; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--display); font-size: 22px; margin: 0; text-wrap: balance; }
+h3 { font-family: var(--display); font-size: 16px; margin: 0; }
+p { margin: 0; max-width: 70ch; }
+.lede { color: var(--muted); max-width: 75ch; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.chip { font-family: var(--mono); font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: var(--surface); }
+nav.index { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+nav.index .group { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 14px; margin-bottom: 4px; }
+nav.index a { color: var(--fg); text-decoration: none; padding: 3px 8px; border-left: 2px solid transparent; }
+nav.index a:hover, nav.index a:focus-visible { border-left-color: var(--accent); color: var(--accent); outline: none; }
+nav.index a .n { font-family: var(--mono); color: var(--muted); margin-right: 6px; font-size: 12px; }
+main { display: flex; flex-direction: column; gap: 56px; min-width: 0; }
+section.fig { display: flex; flex-direction: column; gap: 14px; min-width: 0; scroll-margin-top: 20px; }
+.fighead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.fignum { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+.kind { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 7px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 20px; overflow-x: auto; }
+.diagram pre.mermaid { margin: 0; background: transparent; display: flex; justify-content: center; min-width: 560px; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; font-size: 14px; }
+.notes div { min-width: 0; }
+.notes b { font-weight: 600; }
+code, .src { font-family: var(--mono); font-size: 12.5px; }
+.src { color: var(--muted); }
+code { background: var(--accent-soft); color: var(--fg); padding: 0 4px; border-radius: 3px; overflow-wrap: anywhere; }
+.partlabel { font-family: var(--display); font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; margin-bottom: -32px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 500; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; font-family: var(--mono); white-space: nowrap; }
+.sev { font-family: var(--mono); font-size: 11px; padding: 1px 7px; border-radius: 3px; white-space: nowrap; }
+.sev.high { background: var(--bad-soft); color: var(--bad); }
+.sev.med { background: var(--warn-soft); color: var(--warn); }
+.sev.low { background: var(--accent-soft); color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <span class="eyebrow">FileOrganizerApp · SwiftUI · macOS 14+</span>
+    <h1>File Organizer Blueprint</h1>
+    <p class="lede">Design, flow and decision diagrams worked out from the Swift source, not the existing docs. Every branch shown here matches a real <code>if</code>, <code>guard</code> or <code>switch</code> in the code. The source file for each one is listed under its figure.</p>
+    <div class="meta">
+      <span class="chip">47 Swift files · ~9k LOC</span>
+      <span class="chip">6 categories · 36 subfolders</span>
+      <span class="chip">4 classifier backends</span>
+      <span class="chip">read 2026-11-25</span>
+    </div>
+  </header>
+
+  <nav class="index" aria-label="Figures">
+    <span class="group">Design</span>
+    <a href="#arch"><span class="n">01</span>System layers</a>
+    <a href="#classes"><span class="n">02</span>Core types</a>
+    <a href="#taxonomy"><span class="n">03</span>Folder taxonomy</a>
+    <span class="group">Flows</span>
+    <a href="#nav"><span class="n">04</span>User navigation</a>
+    <a href="#ai-flow"><span class="n">05</span>AI organize run</a>
+    <a href="#seq"><span class="n">06</span>One file, in sequence</a>
+    <a href="#kw-flow"><span class="n">07</span>Keyword organize run</a>
+    <a href="#dup-flow"><span class="n">08</span>Duplicate scan</a>
+    <span class="group">Decision trees</span>
+    <a href="#dt-backend"><span class="n">09</span>Backend selection</a>
+    <a href="#dt-classify"><span class="n">10</span>Classify a file</a>
+    <a href="#dt-normalize"><span class="n">11</span>LLM corrections</a>
+    <a href="#dt-fallback"><span class="n">12</span>Fallback rules</a>
+    <a href="#dt-subject"><span class="n">13</span>Whose file is it</a>
+    <a href="#dt-path"><span class="n">14</span>Region and path</a>
+    <a href="#dt-preview"><span class="n">15</span>Content preview</a>
+    <span class="group">Review</span>
+    <a href="#risks"><span class="n">16</span>Risks found</a>
+  </nav>
+
+  <main>
+    <div class="partlabel">Part 1 · Design</div>
+
+    <section class="fig" id="arch">
+      <div class="fighead"><span class="fignum">FIG 01</span><h2>System layers</h2><span class="kind">architecture</span></div>
+      <p>The code has four layers. SwiftUI views pick the folder and mode. Mover services walk the folder and move files. The classification pipeline decides where each file goes. LLM adapters sit behind one protocol. Everything persistent is stored in <code>UserDefaults</code>.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph UI["Views · SwiftUI"]
+    CV["ContentView<br/>sidebar"]
+    FSV["FolderSelectionView<br/>mode: keywords | ai"]
+    OPV["OrganizationProgressView"]
+    AICV["AIClassificationView"]
+    KMV["KeywordManagerView"]
+    DCV["DuplicateCheckerView"]
+    SV["SettingsView<br/>keys · profile · people"]
+    ICV["iCloudFileBrowserView"]
+  end
+  subgraph SVC["Mover services"]
+    FM["FileMover<br/>keyword match"]
+    AIM["AIClassifierMover<br/>batches of 10"]
+    ICM["iCloudFileManager<br/>stub"]
+  end
+  subgraph CLS["Classification pipeline"]
+    MD["FileMetadata.extract<br/>name · ext · siblings · preview"]
+    FCM["FileClassificationManager"]
+    PB["ClassificationPromptBuilder"]
+    NORM["ClassificationConstants<br/>normalize + validate"]
+    FB["FallbackClassifier<br/>rule chain"]
+    OP["OrganizePlanner"]
+    SR["SubjectResolver"]
+    LR["LocationResolver"]
+    PATH["OrganizePathBuilder"]
+  end
+  subgraph LLM["LLMService protocol"]
+    OL["OllamaLLMService<br/>localhost:11434"]
+    OA["OpenAILLMService"]
+    AN["AnthropicLLMService"]
+    FL["FailingLLMService<br/>forces fallback"]
+  end
+  subgraph STORE["Storage · UserDefaults"]
+    KS["KeywordStore"]
+    PS["ProfileStore<br/>profile + known people"]
+    KEYS["API keys"]
+    TEL["TelemetryService"]
+  end
+  FSDISK[("Source folder<br/>on disk")]
+
+  CV --> FSV & KMV & DCV & SV & ICV
+  FSV --> OPV & AICV
+  OPV --> FM
+  AICV --> AIM
+  ICV --> ICM
+  KMV --> KS
+  SV --> PS & KEYS
+  FM --> KS
+  AIM --> MD --> FCM
+  FCM --> PB
+  FCM --> OL & OA & AN & FL
+  FCM --> NORM
+  FCM --> FB
+  FCM --> TEL
+  AIM --> OP --> SR & LR & PATH
+  OP --> PS
+  FM --> FSDISK
+  AIM --> FSDISK
+  DCV --> FSDISK
+</pre></div>
+      <div class="notes">
+        <div><b>One seam for AI.</b> All backends implement <code>generateCompletion(prompt:) async throws -> String</code>. Choosing "Fallback" just injects <code>FailingLLMService</code>, so the rule engine runs through the same failure path the real backends use.</div>
+        <div><b>The destination is computed in-place.</b> Both movers set <code>baseTargetFolder = sourceFolder</code>, so files are reorganised into subfolders of the folder you picked.</div>
+        <div><b>Privacy boundary.</b> <code>FileMetadata.fullPath</code> is always <code>nil</code>. LLMs get the name, extension, parent folder, siblings and a 500-character preview.</div>
+      </div>
+      <span class="src">Models/Services/**, Views/ContentView.swift, Views/AIClassificationView.swift</span>
+    </section>
+
+    <section class="fig" id="classes">
+      <div class="fighead"><span class="fignum">FIG 02</span><h2>Core types</h2><span class="kind">class diagram</span></div>
+      <p>The data passed between stages. A file becomes <code>FileMetadata</code>, then a <code>ClassificationResult</code> for the domain, then an <code>OrganizeDestination</code> that adds the owner and the region.</p>
+      <div class="diagram"><pre class="mermaid">
+classDiagram
+  direction LR
+  class LLMService {
+    <<protocol>>
+    +generateCompletion(prompt) String
+  }
+  class FileMetadata {
+    fileName, fileExtension
+    parentFolder, siblingFiles
+    contentPreview?
+    isProjectDirectory
+    hasTemporalName
+    detectedIntent?
+    +extract(url, includePreview, maxPreviewLength)$
+    +detectIntent(text, parentFolder)$
+  }
+  class ClassificationResult {
+    category
+    subfolder
+    confidence 0..1
+    reasoning?
+    method llm|fallback|hybrid
+  }
+  class FileClassificationManager {
+    useFallbackOnFailure
+    enableTelemetry
+    +classifyFile(meta) ClassificationResult
+    +classifyFiles(metas) [ClassificationResult]
+  }
+  class FallbackClassifier {
+    +classify(meta) ClassificationResult
+    +determineCategoryFromExtension(ext, name)
+  }
+  class OrganizeDestination {
+    classification
+    subject
+    location
+    +relativePath(profile) String
+  }
+  class SubjectResolution {
+    ownership mine|other|unknown
+    primarySubjectName?
+    subjectSlug?
+    confidence
+  }
+  class LocationResolution {
+    detectedRegionSlug?
+    pathRegionSegment?
+    method filename|preview|knownPerson|none
+  }
+  class UserProfile {
+    fullName, homeRegion
+    enableSubjectFolders
+    othersRootFolderName
+  }
+  class KnownPerson {
+    displayName
+    matchTokens
+    regionSlug?
+  }
+  class KeywordEntry {
+    keyword
+    category
+    subfolder
+  }
+  LLMService <|.. OllamaLLMService
+  LLMService <|.. OpenAILLMService
+  LLMService <|.. AnthropicLLMService
+  LLMService <|.. FailingLLMService
+  FileClassificationManager --> LLMService
+  FileClassificationManager --> FallbackClassifier
+  FileClassificationManager ..> FileMetadata : reads
+  FileClassificationManager ..> ClassificationResult : returns
+  OrganizeDestination *-- ClassificationResult
+  OrganizeDestination *-- SubjectResolution
+  OrganizeDestination *-- LocationResolution
+  SubjectResolution ..> UserProfile
+  SubjectResolution ..> KnownPerson
+  FileMover ..> KeywordEntry
+</pre></div>
+      <span class="src">Models/Core/*.swift, Models/Services/LLM/LLMService.swift</span>
+    </section>
+
+    <section class="fig" id="taxonomy">
+      <div class="fighead"><span class="fignum">FIG 03</span><h2>Folder taxonomy</h2><span class="kind">mind map</span></div>
+      <p>The fixed set of folders the AI path is allowed to write. An LLM answer outside this set fails validation and is sent to the fallback rules.</p>
+      <div class="diagram"><pre class="mermaid">
+mindmap
+  root((Source folder))
+    Career
+      Resumes
+      Cover Letters
+      Performance Reviews
+      Job Prep
+      Certifications
+      Work
+      PM Courses
+      University
+      Books
+      Notes
+    Finance
+      Bank Statements
+      Taxes
+      Investments
+      Bills
+      Receipts
+    Legal
+      Immigration
+      Court Cases
+      Probate
+      Evidence
+      Contracts
+    Personal
+      Health
+      Identity
+      Insurance
+      Rent
+      General
+    Media
+      Photos
+      Videos
+      Audio
+      Screenshots
+      App UI
+      Creative
+    Projects
+      Apps
+      Experiments
+      Assets
+      Code
+      Scaffold
+</pre></div>
+      <span class="src">Models/Constants/ClassificationConstants.swift · personalDomainSubfolders</span>
+    </section>
+
+    <div class="partlabel">Part 2 · Flows</div>
+
+    <section class="fig" id="nav">
+      <div class="fighead"><span class="fignum">FIG 04</span><h2>User navigation</h2><span class="kind">flow</span></div>
+      <p>The sidebar has six entries. <b>Run Organizer</b> and <b>AI Classification</b> open the same folder picker with a different default mode, and the segmented control can switch modes.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart LR
+  L([App launch]) --> CV[Sidebar]
+  CV -->|Run Organizer| FS1["FolderSelectionView<br/>default: keywords"]
+  CV -->|AI Classification| FS2["FolderSelectionView<br/>default: ai"]
+  CV -->|Manage Keywords| KM[Keyword editor and bulk add]
+  CV -->|Duplicate Checker| DC[Pick folder → scan sheet]
+  CV -->|iCloud File Browser| IC[Browser · returns empty list]
+  CV -->|Settings| ST[API keys · profile · known people]
+  FS1 & FS2 --> P{Folder chosen?}
+  P -->|no| ERR[Run button disabled]
+  P -->|yes| M{Mode}
+  M -->|keywords| OPV[OrganizationProgressView sheet]
+  M -->|ai| AIV[AIClassificationView sheet]
+  AIV --> CSV[Results + CSV export]
+</pre></div>
+      <span class="src">Views/ContentView.swift, Views/FolderSelectionView.swift</span>
+    </section>
+
+    <section class="fig" id="ai-flow">
+      <div class="fighead"><span class="fignum">FIG 05</span><h2>AI organize run</h2><span class="kind">flow</span></div>
+      <p>The full path from <b>Classify and Preview</b> to files on disk. It has three steps. <b>Plan</b> classifies files and changes nothing on disk. You <b>review</b> the list. <b>Apply</b> moves the files and writes a log that <b>Undo</b> can reverse.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([Classify and Preview]) --> C[Recursively list files<br/>skip hidden, incl. .fileorganizer]
+  C --> D[FileMetadata.extract per file<br/>includePreview, 500 chars]
+  D --> E[Batches of 10 · classifyFiles<br/>Stop cancels between batches]
+  E --> H[OrganizePlanner.plan → relativePath]
+  H --> H1{Already in target folder?}
+  H1 -->|yes| SKIP[Left out of plan]
+  H1 -->|no| PM[PlannedMove]
+  PM & SKIP --> RV{{"Review list<br/>file → path · confidence<br/>nothing moved yet"}}
+  RV -->|Cancel| X([Plan discarded · disk untouched])
+  RV -->|Move N Files| AP[applyMoves]
+  AP --> AP1{Source still exists?}
+  AP1 -->|no| SK[skipped += 1]
+  AP1 -->|yes| AP2[createDirectory · unique name · moveItem]
+  AP2 --> LOG[Append from → to to MoveLog]
+  SK & LOG --> W[Write .fileorganizer/moves-timestamp.json]
+  W --> R([Results + Undo These Moves])
+  R -->|Undo| U[Reverse order: move back<br/>never overwrite · remove empty folders]
+  U --> U1{All restored?}
+  U1 -->|yes| UD([Log deleted])
+  U1 -->|no| UK([Log keeps leftovers for retry])
+</pre></div>
+      <span class="src">Models/Services/AIClassifierMover.swift · planMoves, applyMoves, undo(logAt:)</span>
+    </section>
+
+    <section class="fig" id="seq">
+      <div class="fighead"><span class="fignum">FIG 06</span><h2>One file, in sequence</h2><span class="kind">sequence</span></div>
+      <p>The calls made for one file when the LLM's answer is accepted. The fallback branch is drawn as the alternative.</p>
+      <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant V as AIClassificationView
+  participant M as AIClassifierMover
+  participant X as FileMetadata
+  participant C as ClassificationManager
+  participant P as PromptBuilder
+  participant L as LLMService
+  participant F as FallbackClassifier
+  participant O as OrganizePlanner
+  participant D as Disk
+  V->>M: runWithProgress
+  M->>X: extract(url, preview 500)
+  X-->>M: metadata + detectedIntent
+  M->>C: classifyFiles(batch)
+  C->>F: determineCategoryFromExtension
+  C->>P: buildPrompt(metadata)
+  P-->>C: taxonomy + profile + rules prompt
+  C->>L: generateCompletion(prompt)
+  alt valid JSON within taxonomy
+    L-->>C: category, subfolder, confidence
+    C->>C: parse → normalize → validate
+  else error, bad JSON, or invalid folder
+    L--xC: throws
+    C->>F: classify(metadata)
+    F-->>C: rule result, method fallback
+  end
+  C-->>M: ClassificationResult
+  M->>O: plan(metadata, result, profile)
+  O-->>M: OrganizeDestination
+  M-->>V: progress + classification
+  M->>D: createDirectory + moveItem
+</pre></div>
+      <div class="notes">
+        <div><b>Unused input.</b> <code>preCategory</code> is computed and passed to <code>buildPrompt</code>, but <code>buildPersonalDomainPrompt</code> ignores it.</div>
+        <div><b>Telemetry.</b> One record per LLM attempt, success or failure, plus one more when the fallback runs.</div>
+      </div>
+      <span class="src">FileClassificationManager.swift · classifyFile / classifyWithLLM</span>
+    </section>
+
+    <section class="fig" id="kw-flow">
+      <div class="fighead"><span class="fignum">FIG 07</span><h2>Keyword organize run</h2><span class="kind">flow</span></div>
+      <p>The non-AI path. It does a case-insensitive substring match on the file name, and the <b>first</b> keyword in the list that matches wins. Keyword order is the priority order.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([Run File Organizer]) --> B[Load keywords from KeywordStore]
+  B --> C[Recursively list files]
+  C --> D[Count files that match any keyword = total]
+  D --> E[Next file]
+  E --> F{"name.lowercased contains<br/>keyword.lowercased?<br/>first match in list order"}
+  F -->|no match| G[skippedFiles += 1]
+  F -->|match| H[target = source/Category/Subfolder]
+  H --> I[createDirectory]
+  I --> J{Name exists?}
+  J -->|yes| K[name_timestamp.ext]
+  J -->|no| L[moveItem]
+  K --> L
+  L --> M{threw?}
+  M -->|yes| N[errorFiles += 1]
+  M -->|no| O[movedFiles += 1]
+  G & N & O --> P{More files?}
+  P -->|yes| E
+  P -->|no| Q([FileMoveResults])
+</pre></div>
+      <span class="src">Models/Services/FileMover.swift · runWithProgress</span>
+    </section>
+
+    <section class="fig" id="dup-flow">
+      <div class="fighead"><span class="fignum">FIG 08</span><h2>Duplicate scan</h2><span class="kind">flow</span></div>
+      <p>Files are grouped by a hash of their full contents. The scan covers only the top level of the folder. It does not go into subfolders.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([Start scan]) --> B[contentsOfDirectory<br/>top level only]
+  B --> C[Next item]
+  C --> D{isScanning?}
+  D -->|no, user stopped| Z
+  D -->|yes| E{size ≤ 100 MB?}
+  E -->|no| F[Log: skipped large file]
+  E -->|yes| G[Read whole file into memory]
+  G --> H["data.sha256()<br/>CryptoKit SHA-256"]
+  H --> I[fileHashes hash append url]
+  F & I --> J{More items?}
+  J -->|yes| C
+  J -->|no| Z[Keep groups with count > 1]
+  Z --> K([Show duplicate groups])
+</pre></div>
+      <span class="src">Views/DuplicateScanProgressView.swift · startScan, Views/DuplicateCheckerView.swift · sha256</span>
+    </section>
+
+    <div class="partlabel">Part 3 · Decision trees</div>
+
+    <section class="fig" id="dt-backend">
+      <div class="fighead"><span class="fignum">FIG 09</span><h2>Backend selection</h2><span class="kind">decision tree</span></div>
+      <p>When the AI sheet opens it picks a default backend in a fixed order. The user can override it before starting the run.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([AIClassificationView appears]) --> B{"GET localhost:11434/api/tags<br/>HTTP 200 within 1.5 s?"}
+  B -->|yes| OL[Ollama · llama3.2:3b, temp 0.1]
+  B -->|no| C{openai_api_key exists<br/>in UserDefaults?}
+  C -->|yes| OA[OpenAI]
+  C -->|no| D{anthropic_api_key exists?}
+  D -->|yes| AN[Anthropic]
+  D -->|no| FB[Fallback only]
+  OA --> E{key non-empty?}
+  AN --> E
+  E -->|yes| REAL[Real service]
+  E -->|no| FAIL["FailingLLMService<br/>every file → fallback"]
+  FB --> FAIL2[FailingLLMService]
+</pre></div>
+      <div class="notes">
+        <div><b>Ollama retries.</b> On a timeout it retries up to 2 more times with a 2 s and then 4 s wait. Any other error fails immediately. The request timeout is 120 s.</div>
+        <div><b>Edge case.</b> The availability check tests <code>!= nil</code> and the build step tests <code>!isEmpty</code>, so an empty saved key picks OpenAI and then quietly runs everything through the fallback.</div>
+      </div>
+      <span class="src">Views/AIClassificationView.swift · onAppear, updateClassificationManager · OllamaLLMService.swift</span>
+    </section>
+
+    <section class="fig" id="dt-classify">
+      <div class="fighead"><span class="fignum">FIG 10</span><h2>Classify a file</h2><span class="kind">decision tree</span></div>
+      <p>The steps an LLM answer goes through before it is accepted. A failure at any step sends the file to the fallback rules.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([classifyFile]) --> B[Build prompt · call LLM]
+  B --> C{LLM threw?<br/>network, timeout, HTTP, no key}
+  C -->|yes| FB
+  C -->|no| D[Strip code fences<br/>slice first brace to last brace]
+  D --> E{Decodes as<br/>ClassificationResult JSON?}
+  E -->|no| FB
+  E -->|yes| F[normalizeLLMClassification<br/>see Fig 11]
+  F --> G{category in 6 domains?}
+  G -->|no| FB
+  G -->|yes| H{subfolder valid<br/>for that category?}
+  H -->|no| FB
+  H -->|yes| I{0 ≤ confidence ≤ 1?}
+  I -->|no| FB
+  I -->|yes| J{subfolder has / or \ ?}
+  J -->|yes| FB
+  J -->|no| OK([Accept · method llm])
+  FB{useFallbackOnFailure?} -->|yes| R[FallbackClassifier.classify<br/>see Fig 12]
+  FB -->|no| DEF([Personal/General · 0.30])
+  R --> OK2([Accept · method fallback])
+</pre></div>
+      <span class="src">FileClassificationManager.swift · parseClassificationResponse, validateClassificationResult</span>
+    </section>
+
+    <section class="fig" id="dt-normalize">
+      <div class="fighead"><span class="fignum">FIG 11</span><h2>LLM corrections</h2><span class="kind">decision tree</span></div>
+      <p>Before validation, the code rewrites LLM answers that are known to be wrong. The rules run in order, and later rules see the earlier rewrites.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([LLM category/subfolder]) --> R1{category = Education?}
+  R1 -->|yes| R1a["→ Career; subfolder kept if valid,<br/>else Job Prep or PM Courses"]
+  R1 -->|no| R2
+  R1a --> R2{editor plugin package?}
+  R2 -->|yes| R2a[→ Projects/Code]
+  R2 -->|no| R3
+  R2a --> R3{code, web or text extension<br/>AND Media or invalid subfolder?}
+  R3 -->|yes| R3a[→ Projects/Code]
+  R3 -->|no| R4
+  R3a --> R4[Fix subfolder casing<br/>to the taxonomy name]
+  R4 --> R5{Career/Resumes but not<br/>a real resume filename?}
+  R5 -->|yes| R5a[→ Career/Job Prep]
+  R5 -->|no| R6
+  R5a --> R6{Personal/Identity without<br/>ID or passport filename?}
+  R6 -->|yes| R6a[→ intent route, Career/Work,<br/>or Personal/General]
+  R6 -->|no| R7
+  R6a --> R7{Finance/Taxes but filename<br/>is a bank statement?}
+  R7 -->|yes| R7a[→ Finance/Bank Statements]
+  R7 -->|no| R8
+  R7a --> R8{Personal/Health but<br/>job-prep filename?}
+  R8 -->|yes| R8a[→ Career/Job Prep]
+  R8 -->|no| R9
+  R8a --> R9{Media/Screenshots without<br/>screenshot filename?}
+  R9 -->|yes| R9a[→ Projects/Code, Job Prep,<br/>intent route or Personal/General]
+  R9 -->|no| R10
+  R9a --> R10[Browser / ad / cache artifacts<br/>and remaining rules]
+  R10 --> Z([normalized result → validate])
+</pre></div>
+      <span class="src">Models/Constants/ClassificationConstants.swift · normalizeLLMClassification (L408+)</span>
+    </section>
+
+    <section class="fig" id="dt-fallback">
+      <div class="fighead"><span class="fignum">FIG 12</span><h2>Fallback rules</h2><span class="kind">decision tree</span></div>
+      <p>The offline rule chain. The first rule that matches returns. The confidence values are fixed in the code.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([FallbackClassifier.classify]) --> R1{"Directory with<br/>project-root siblings?"}
+  R1 -->|yes| R1b{name has test,<br/>experiment or sandbox?}
+  R1b -->|yes| P1[Projects/Experiments · 0.95]
+  R1b -->|no| P2[Projects/Apps · 0.95]
+  R1 -->|no| R2{"Temporal auto-name prefix?<br/>e.g. IMG_2024…, Screenshot…"}
+  R2 -->|yes| R2b{video ext?}
+  R2b -->|yes| M1[Media/Videos · 0.92]
+  R2b -->|no| R2c{starts with screenshot?}
+  R2c -->|yes| M2[Media/Screenshots · 0.92]
+  R2c -->|no| M3[Media/Photos · 0.92]
+  R2 -->|no| R3{filename intent detected<br/>and mapped?}
+  R3 -->|yes| I1["Intent table<br/>e.g. tax → Finance/Taxes 0.95<br/>resume → Career/Resumes 0.95<br/>immigration → Legal/Immigration 0.95"]
+  R3 -->|no| R4{no filename intent AND<br/>preview text has intent?}
+  R4 -->|yes| I2["Same table, −0.08<br/>floor 0.58"]
+  R4 -->|no| R5{extension}
+  R5 -->|image| E1[Media/Photos · 0.85]
+  R5 -->|video| E2[Media/Videos · 0.85]
+  R5 -->|audio| E3[Media/Audio · 0.85]
+  R5 -->|editor package| E4[Projects/Code · 0.90]
+  R5 -->|code / web / 3D| E5[Projects/Code · 0.85]
+  R5 -->|anything else| D[Personal/General · 0.45]
+</pre></div>
+      <div class="notes">
+        <div><b>Intent table.</b> It maps 28 intents to a folder and a base confidence: Career 11, Finance 5, Legal 5, Personal 5, Media 2. <code>travel</code> maps to Personal/General.</div>
+        <div><b>Edge case.</b> When a filename intent is detected but missing from the table, rule 4 is skipped, because it requires <code>detectedIntent == nil</code>. The file falls through to the extension rules.</div>
+      </div>
+      <span class="src">Models/Services/Classification/FallbackClassifier.swift · classifyPersonalDomain, intentToPersonalDomain</span>
+    </section>
+
+    <section class="fig" id="dt-subject">
+      <div class="fighead"><span class="fignum">FIG 13</span><h2>Whose file is it</h2><span class="kind">decision tree</span></div>
+      <p>The <code>SubjectResolver</code> scores how strongly a file belongs to you versus another person. A file goes under <code>Others/</code> only when the "other person" score is clearly ahead.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([resolve metadata]) --> S1["Profile tokens, length ≥ 3<br/>in name: +3 if length ≥ 8, else +2<br/>in preview only: +1.5"]
+  S1 --> S2["Known people tokens<br/>in name +2.5 · in preview +1.5<br/>keep the best person"]
+  S2 --> S3{"LAST, FIRST pattern<br/>not you?"}
+  S3 -->|yes| S3a[other = 4.0 if higher]
+  S3 -->|no| S4
+  S3a --> S4{"Name_Name_Estate<br/>not you?"}
+  S4 -->|yes| S4a[other = 4.0 if higher]
+  S4 -->|no| S5
+  S4a --> S5{"grievance_token<br/>matches a known person?"}
+  S5 -->|yes| S5a[other = 3.0 if higher]
+  S5 -->|no| D
+  S5a --> D{"other > primary + 1.5<br/>and a name was found?"}
+  D -->|yes| O([other · person slug<br/>conf 0.75 + 0.05 × score, max 0.98])
+  D -->|no| D2{primary > 0?}
+  D2 -->|yes| MINE([mine · conf 0.8 + 0.03 × score])
+  D2 -->|no| UNK([unknown · 0.45])
+</pre></div>
+      <span class="src">Models/Services/Classification/SubjectResolver.swift</span>
+    </section>
+
+    <section class="fig" id="dt-path">
+      <div class="fighead"><span class="fignum">FIG 14</span><h2>Region and path</h2><span class="kind">decision tree</span></div>
+      <p>How the final relative path is built. A region folder is added only when the file points to a region <b>different</b> from your home region in Settings.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([LocationResolver]) --> B{home region set<br/>in profile?}
+  B -->|no| NR[no region segment]
+  B -->|yes| C[RegionCatalog.detectRegion on filename,<br/>then preview · keep strongest]
+  C --> D{none found AND subject is other<br/>AND that person has a region?}
+  D -->|yes| E[use the known person's region]
+  D -->|no| F
+  E --> F{detected region ≠ home?}
+  F -->|yes| SEG[region segment = slug]
+  F -->|no| NR
+  SEG & NR --> G{subject ownership}
+  G -->|mine or unknown| H{region segment?}
+  H -->|yes| P1["region/Category/Subfolder"]
+  H -->|no| P2["Category/Subfolder"]
+  G -->|other| I{enableSubjectFolders?}
+  I -->|no| H
+  I -->|yes| J{region segment?}
+  J -->|yes| P3["Others/person/region/Category/Subfolder"]
+  J -->|no| P4["Others/person/Category/Subfolder"]
+</pre></div>
+      <div class="notes">
+        <div><b>Example.</b> Home region is <code>California</code> and the file is <code>RICHARDSON, JON-PAUL - court order india.pdf</code>. Result: <code>Others/Jon Paul Richardson/India/Legal/Court Cases</code>. <code>personSlug</code> keeps spaces and only replaces <code>/</code> and <code>:</code>.</div>
+        <div><b>Root name.</b> <code>othersRootFolderName</code> is set in Settings and defaults to <code>Others</code> when blank.</div>
+      </div>
+      <span class="src">LocationResolver.swift, OrganizePathBuilder.swift, RegionCatalog.swift · pathRegionSegment</span>
+    </section>
+
+    <section class="fig" id="dt-preview">
+      <div class="fighead"><span class="fignum">FIG 15</span><h2>Content preview</h2><span class="kind">decision tree</span></div>
+      <p>Which extractor produces the text preview that the LLM and the fallback's rule 4 both read.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A([extractContentPreview]) --> B{directory or<br/>includePreview false?}
+  B -->|yes| N([no preview])
+  B -->|no| C{text extension, or UTI<br/>text / plain / sourcecode?}
+  C -->|yes| C1[Read bytes · try UTF-8, UTF-16,<br/>MacRoman, Latin-1 · first 500 chars]
+  C1 --> OK([preview])
+  C -->|no| D{pdf?}
+  D -->|yes| D1{Spotlight text index<br/>has content?}
+  D1 -->|yes| OK
+  D1 -->|no| D2{PDFKit text?}
+  D2 -->|yes| OK
+  D2 -->|no| N
+  D -->|no| E{doc / docx?}
+  E -->|yes| E1{Word text extracted?}
+  E1 -->|yes| OK
+  E1 -->|no| N
+  E -->|no| N
+</pre></div>
+      <span class="src">Models/Core/FileMetadata.swift · extractContentPreview (L419+)</span>
+    </section>
+
+    <div class="partlabel">Part 4 · Review</div>
+
+    <section class="fig" id="risks">
+      <div class="fighead"><span class="fignum">FIG 16</span><h2>Risks found while tracing</h2><span class="kind">findings</span></div>
+      <p>Issues seen while drawing the flows above. Rows marked <b>fixed</b> were fixed on 2026-11-25 and are covered by <code>MoveReviewAndUndoTests</code>. The full suite passes: 216 tests, 0 failures. The other rows are still open. Line numbers are approximate.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Severity</th><th>Where</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">DuplicateCheckerView · sha256()</td><td><s>The function was a 64-bit djb2-style hash, so different files could be reported as duplicates.</s> It now uses <code>CryptoKit.SHA256</code> and is checked against the standard result for "abc".</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover</td><td><s>Files were moved straight away, with no confirmation and no undo.</s> Now it plans first, you review and confirm, every move is logged, and Undo moves files back without overwriting anything.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassificationView · stopClassification</td><td><s>Stop did not cancel the Task.</s> Stop now cancels the run between batches, and it is hidden while files are being moved.</td></tr>
+          <tr><td><span class="sev med">med</span></td><td class="num">AIClassificationView · checkOllamaAvailable</td><td>A <code>DispatchSemaphore</code> waits up to 1.5 s on the main thread in <code>onAppear</code>, which freezes the UI while the sheet opens.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover · total</td><td><s>The total included files that were dropped.</s> The total now counts only files that were classified, so progress reaches 100%.</td></tr>
+          <tr><td><span class="sev med">med</span></td><td class="num">AIClassifierMover · batch 10</td><td>Ten concurrent requests hit a local Ollama with a 120 s timeout. On a 3B model this queues up and causes timeouts and retries.</td></tr>
+          <tr><td><span class="sev low">low</span></td><td class="num">Keyword mover · in-place target</td><td>The AI path now skips files already in their target folder. The keyword <code>FileMover</code> still reclassifies already-organised files on a second run.</td></tr>
+          <tr><td><span class="sev low">low</span></td><td class="num">Backend check</td><td>An empty saved key passes <code>!= nil</code> and selects OpenAI or Anthropic, then quietly runs as fallback-only.</td></tr>
+          <tr><td><span class="sev low">low</span></td><td class="num">Prompt builder</td><td><code>preCategory</code> is computed for every file and then ignored.</td></tr>
+          <tr><td><span class="sev low">low</span></td><td class="num">DuplicateScanProgressView</td><td>Only the top level is scanned, while both organizers scan recursively. Large files over 100 MB are skipped rather than hashed in chunks.</td></tr>
+          <tr><td><span class="sev low">low</span></td><td class="num">iCloudFileManager</td><td>It is a stub: <code>listFiles</code> returns <code>[]</code> and <code>deleteFile</code> returns <code>false</code>. The sidebar entry does nothing.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+  </main>
+</div>

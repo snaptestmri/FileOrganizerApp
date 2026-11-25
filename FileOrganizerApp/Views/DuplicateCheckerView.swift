@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 struct DuplicateCheckerView: View {
     @State private var selectedFolder = ""
@@ -113,13 +114,9 @@ struct DuplicateCheckerView: View {
 }
 
 extension Data {
+    /// Real SHA-256 digest as lowercase hex. Duplicate detection groups files by this value,
+    /// so it must be collision-resistant (the previous djb2-style Int hash was not).
     func sha256() -> String {
-        // Simple hash function for demo purposes
-        // In production, you'd want to use a proper cryptographic hash
-        var hash = 0
-        for byte in self {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-        }
-        return String(format: "%x", abs(hash))
+        SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined()
     }
 } 

@@ -22,7 +22,15 @@ struct AIClassificationView: View {
     @State private var classifications: [(FileMetadata, ClassificationResult, OrganizeDestination)] = []
     @State private var csvExportPath: String? = nil
     @State private var showExportSuccess = false
-    
+    /// Moves worked out by the classify step; nothing has moved while this is non-empty and unconfirmed.
+    @State private var plannedMoves: [PlannedMove] = []
+    @State private var awaitingConfirmation = false
+    @State private var activeMover: AIClassifierMover?
+    @State private var lastLogURL: URL?
+    @State private var undoSummary: String?
+    @State private var runTask: Task<Void, Never>?
+    @State private var isApplying = false
+
     var body: some View {
         VStack(spacing: 20) {
             // Header
@@ -51,7 +59,7 @@ struct AIClassificationView: View {
             .padding(.top, 20)
             
             // Service Selection (before starting)
-            if !isRunning && !showResults {
+            if !isRunning && !showResults && !awaitingConfirmation {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Select Classification Service")
                         .font(.headline)
@@ -149,7 +157,51 @@ struct AIClassificationView: View {
                 .background(Color.blue.opacity(0.05))
                 .cornerRadius(12)
             }
-            
+
+            // Review Section: nothing has moved yet
+            if awaitingConfirmation {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(plannedMoves.isEmpty
+                         ? "Nothing to move. Every file is already in its folder."
+                         : "Review: \(plannedMoves.count) files will be moved")
+                        .font(.headline)
+                    Text("No files have been moved yet. Check the destinations below, then confirm.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(plannedMoves) { move in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(move.fileName)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                    Text(move.relativePath)
+                                        .font(.caption)
+                                        .foregroundColor(.purple)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(String(format: "%.0f%%", move.classification.confidence * 100))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundColor(move.classification.confidence < 0.6 ? .orange : .secondary)
+                                }
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .frame(maxHeight: 220)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(8)
+                }
+                .padding()
+                .background(Color.purple.opacity(0.06))
+                .cornerRadius(12)
+            }
+
             // Activities Log
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -196,7 +248,27 @@ struct AIClassificationView: View {
                         ResultRow(title: "Errors", value: "\(results.errorFiles)")
                         ResultRow(title: "Time Taken", value: results.timeTaken)
                     }
-                    
+
+                    if lastLogURL != nil || undoSummary != nil {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            if lastLogURL != nil {
+                                Button(action: undoLastRun) {
+                                    HStack {
+                                        Image(systemName: "arrow.uturn.backward")
+                                        Text("Undo These Moves")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if let undoSummary {
+                                Text(undoSummary)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+
                     Divider()
                     
                     // CSV Export Section
@@ -236,15 +308,29 @@ struct AIClassificationView: View {
             
             // Action Buttons
             HStack(spacing: 16) {
-                if !isRunning && !showResults {
-                    Button("Start AI Classification") {
+                if !isRunning && !showResults && !awaitingConfirmation {
+                    Button("Classify and Preview") {
                         startClassification()
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(classificationManager == nil)
                 }
+
+                if awaitingConfirmation {
+                    Button("Cancel") {
+                        cancelPlannedMoves()
+                    }
+                    .buttonStyle(.bordered)
+
+                    if !plannedMoves.isEmpty {
+                        Button("Move \(plannedMoves.count) Files") {
+                            applyPlannedMoves()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
                 
-                if isRunning {
+                if isRunning && !isApplying {
                     Button("Stop") {
                         stopClassification()
                     }
@@ -453,17 +539,24 @@ struct AIClassificationView: View {
             addActivity("No profile — set name in Settings for subject-aware paths", type: .warning)
         }
 
-        Task {
-            let sourceFolder = URL(fileURLWithPath: folderPath)
-            let mover = AIClassifierMover(
-                sourceFolder: sourceFolder,
-                classificationManager: manager,
-                profile: profileStore.profile,
-                knownPeople: profileStore.knownPeople
-            )
-            
+        plannedMoves = []
+        awaitingConfirmation = false
+        lastLogURL = nil
+        undoSummary = nil
+
+        let sourceFolder = URL(fileURLWithPath: folderPath)
+        let mover = AIClassifierMover(
+            sourceFolder: sourceFolder,
+            classificationManager: manager,
+            profile: profileStore.profile,
+            knownPeople: profileStore.knownPeople
+        )
+        activeMover = mover
+
+        runTask = Task {
             do {
-                let results = try await mover.runWithProgress(
+                // Step 1: classify only. No file is moved until the user confirms.
+                let plan = try await mover.planMoves(
                     progressCallback: { current, total, fileName, classification in
                         Task { @MainActor in
                             self.processedFiles = current
@@ -486,18 +579,15 @@ struct AIClassificationView: View {
                 
                 await MainActor.run {
                     self.isRunning = false
-                    self.showResults = true
-                    self.results = results
                     self.canDismiss = true
-                    
-                    self.addActivity("Classification completed successfully!", type: .success)
-                    self.addActivity("Moved \(results.movedFiles) files", type: .success)
-                    if results.skippedFiles > 0 {
-                        self.addActivity("Skipped \(results.skippedFiles) files", type: .warning)
-                    }
-                    if results.errorFiles > 0 {
-                        self.addActivity("\(results.errorFiles) files had errors", type: .error)
-                    }
+                    self.plannedMoves = plan
+                    self.awaitingConfirmation = true
+                    self.addActivity("Classification finished. \(plan.count) files ready to move — review and confirm.", type: .success)
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    self.isRunning = false
+                    self.canDismiss = true
                 }
             } catch {
                 await MainActor.run {
@@ -509,10 +599,89 @@ struct AIClassificationView: View {
             }
         }
     }
-    
+
+    /// Step 2: move the reviewed files and keep the log for undo.
+    private func applyPlannedMoves() {
+        guard let mover = activeMover, !plannedMoves.isEmpty else { return }
+        let plan = plannedMoves
+        awaitingConfirmation = false
+        isRunning = true
+        isApplying = true
+        canDismiss = false
+        progress = 0
+        addActivity("Moving \(plan.count) files...", type: .info)
+
+        runTask = Task.detached {
+            do {
+                let (results, logURL) = try mover.applyMoves(plan) { current, total, fileName in
+                    Task { @MainActor in
+                        self.processedFiles = current
+                        self.totalFiles = total
+                        self.progress = total > 0 ? Double(current) / Double(total) : 0
+                        self.currentFile = fileName
+                        self.currentClassification = nil
+                    }
+                }
+                await MainActor.run {
+                    self.isRunning = false
+                    self.isApplying = false
+                    self.canDismiss = true
+                    self.showResults = true
+                    self.results = results
+                    self.lastLogURL = logURL
+                    self.plannedMoves = []
+                    self.addActivity("Moved \(results.movedFiles) files", type: .success)
+                    if results.skippedFiles > 0 {
+                        self.addActivity("Skipped \(results.skippedFiles) files (no longer at their original location)", type: .warning)
+                    }
+                    if results.errorFiles > 0 {
+                        self.addActivity("\(results.errorFiles) files had errors", type: .error)
+                    }
+                    if let logURL {
+                        self.addActivity("Move log saved: \(logURL.lastPathComponent)", type: .info)
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isRunning = false
+                    self.canDismiss = true
+                    self.isApplying = false
+                    self.addActivity("Error: \(error.localizedDescription)", type: .error)
+                    self.showError(message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func cancelPlannedMoves() {
+        let count = plannedMoves.count
+        plannedMoves = []
+        awaitingConfirmation = false
+        addActivity("Cancelled. \(count) planned moves discarded; no files were moved.", type: .warning)
+    }
+
+    private func undoLastRun() {
+        guard let logURL = lastLogURL else { return }
+        do {
+            let undo = try AIClassifierMover.undo(logAt: logURL)
+            var parts = ["Restored \(undo.restored) files to their original location."]
+            if undo.conflicts > 0 { parts.append("\(undo.conflicts) left in place because the original name is now taken.") }
+            if undo.missing > 0 { parts.append("\(undo.missing) were no longer in their organised folder.") }
+            if undo.errors > 0 { parts.append("\(undo.errors) could not be moved back.") }
+            undoSummary = parts.joined(separator: " ")
+            addActivity(undoSummary ?? "", type: undo.errors > 0 ? .warning : .success)
+            // Anything left over stays in the log, so the button remains for a retry.
+            lastLogURL = FileManager.default.fileExists(atPath: logURL.path) ? logURL : nil
+        } catch {
+            showError(message: "Undo failed: \(error.localizedDescription)")
+        }
+    }
+
     private func stopClassification() {
+        runTask?.cancel()
+        runTask = nil
         isRunning = false
-        addActivity("Classification stopped by user", type: .warning)
+        addActivity("Classification stopped by user. No files were moved.", type: .warning)
         canDismiss = true
     }
     
