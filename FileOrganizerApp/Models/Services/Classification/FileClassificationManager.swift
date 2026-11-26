@@ -284,4 +284,6 @@ enum ClassificationMethod: String, Codable, Equatable {
     case llm = "llm"
     case fallback = "fallback"
     case hybrid = "hybrid"
+    /// Chosen by the user in the dry run.
+    case user = "user"
 }

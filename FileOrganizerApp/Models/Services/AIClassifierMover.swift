@@ -12,8 +12,11 @@ struct PlannedMove: Identifiable {
     let relativePath: String
     /// Set when identical content is already in the target folder; this file will be left where it is.
     var existingCopy: URL? = nil
+    /// What the classifier said, when the user has since corrected `classification`.
+    var predicted: ClassificationResult? = nil
 
     var fileName: String { source.lastPathComponent }
+    var isCorrected: Bool { predicted != nil }
 }
 
 /// Record of a completed apply, written next to the organised files so the run can be undone.
@@ -121,8 +124,16 @@ class AIClassifierMover {
         progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
         classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
     ) async throws -> (plan: [PlannedMove], report: DryRunReport) {
-        var planner = DryRunPlanner(sourceFolder: sourceFolder)
-        var report = DryRunReport(sourceFolder: sourceFolder, createdAt: Date(), rows: [])
+        let files = try await classifyAll(progressCallback: progressCallback,
+                                           classificationCallback: classificationCallback)
+        return buildPlan(from: files)
+    }
+
+    /// Classify every organizable file. One entry per file, including files already in place.
+    func classifyAll(
+        progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
+    ) async throws -> [PlannedMove] {
         // Skips hidden items, .app bundles and code-project folders (moving their files breaks them).
         let files = FileScanning.organizableFiles(in: sourceFolder)
 
@@ -135,7 +146,7 @@ class AIClassifierMover {
 
         let totalFiles = fileMetadata.count
         var processed = 0
-        var plan: [PlannedMove] = []
+        var all: [PlannedMove] = []
 
         let batchSize = 10
         for batchStart in stride(from: 0, to: fileMetadata.count, by: batchSize) {
@@ -150,53 +161,82 @@ class AIClassifierMover {
                     progressCallback(processed, totalFiles, fileURL.lastPathComponent, nil)
                     continue
                 }
-                let classification = classifications[index]
-                let destination = OrganizePlanner.plan(
-                    metadata: metadata,
-                    classification: classification,
-                    profile: profile,
-                    knownPeople: knownPeople
-                )
-                let relativePath = destination.relativePath(profile: profile)
-                let targetFolder = OrganizePlanner.targetFolderURL(
-                    base: baseTargetFolder,
-                    destination: destination,
-                    profile: profile
-                )
-
-                progressCallback(processed, totalFiles, fileURL.lastPathComponent, relativePath)
-                classificationCallback(metadata, classification, destination)
-
-                let (action, landing) = planner.decide(source: fileURL, targetFolder: targetFolder)
-                report.rows.append(DryRunRow(
-                    fileName: fileURL.lastPathComponent,
-                    currentLocation: planner.relativeFolder(of: fileURL.deletingLastPathComponent()),
-                    proposedLocation: planner.relativeFolder(of: landing.deletingLastPathComponent()),
-                    proposedName: landing.lastPathComponent,
-                    action: action,
-                    category: classification.category,
-                    subfolder: classification.subfolder,
-                    confidence: classification.confidence,
-                    method: classification.method.rawValue,
-                    reason: classification.reasoning
-                ))
-
-                // Already in the right folder: nothing to do.
-                if action == .noChange { continue }
-
-                var move = PlannedMove(
-                    source: fileURL,
-                    metadata: metadata,
-                    classification: classification,
-                    destination: destination,
-                    targetFolder: targetFolder,
-                    relativePath: relativePath
-                )
-                if action == .alreadyThere { move.existingCopy = landing }
-                plan.append(move)
+                let item = entry(source: fileURL, metadata: metadata, classification: classifications[index])
+                progressCallback(processed, totalFiles, fileURL.lastPathComponent, item.relativePath)
+                classificationCallback(metadata, item.classification, item.destination)
+                all.append(item)
             }
         }
+        return all
+    }
+
+    /// Turn classified files into the moves a real run would make and the dry-run report.
+    /// Pure apart from reading the disk to spot identical copies; nothing is changed.
+    func buildPlan(from files: [PlannedMove]) -> (plan: [PlannedMove], report: DryRunReport) {
+        var planner = DryRunPlanner(sourceFolder: sourceFolder)
+        var report = DryRunReport(sourceFolder: sourceFolder, createdAt: Date(), rows: [])
+        var plan: [PlannedMove] = []
+
+        for item in files {
+            let (action, landing) = planner.decide(source: item.source, targetFolder: item.targetFolder)
+            let c = item.classification
+            report.rows.append(DryRunRow(
+                fileName: item.fileName,
+                currentLocation: planner.relativeFolder(of: item.source.deletingLastPathComponent()),
+                proposedLocation: planner.relativeFolder(of: landing.deletingLastPathComponent()),
+                proposedName: landing.lastPathComponent,
+                action: action,
+                category: c.category,
+                subfolder: c.subfolder,
+                confidence: c.confidence,
+                method: c.method.rawValue,
+                reason: c.reasoning,
+                sourcePath: item.source.path,
+                corrected: item.isCorrected
+            ))
+            if action == .noChange { continue }   // already in the right folder
+            var move = item
+            move.existingCopy = action == .alreadyThere ? landing : nil
+            plan.append(move)
+        }
         return (plan, report)
+    }
+
+    /// The same file filed under a different Category/Subfolder chosen by the user.
+    /// Keeps the classifier's original answer in `predicted` so it can be saved as a label.
+    func correcting(_ item: PlannedMove, category: String, subfolder: String) -> PlannedMove {
+        let original = item.predicted ?? item.classification
+        // Picking the classifier's own answer again undoes the correction.
+        if original.category == category && original.subfolder == subfolder {
+            return entry(source: item.source, metadata: item.metadata, classification: original)
+        }
+        let corrected = ClassificationResult(
+            category: category,
+            subfolder: subfolder,
+            confidence: 1.0,
+            reasoning: "corrected by user (was \(original.category)/\(original.subfolder))",
+            method: .user
+        )
+        var updated = entry(source: item.source, metadata: item.metadata, classification: corrected)
+        updated.predicted = original
+        return updated
+    }
+
+    private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult) -> PlannedMove {
+        let destination = OrganizePlanner.plan(
+            metadata: metadata,
+            classification: classification,
+            profile: profile,
+            knownPeople: knownPeople
+        )
+        return PlannedMove(
+            source: source,
+            metadata: metadata,
+            classification: classification,
+            destination: destination,
+            targetFolder: OrganizePlanner.targetFolderURL(base: baseTargetFolder, destination: destination, profile: profile),
+            relativePath: destination.relativePath(profile: profile)
+        )
     }
 
     // MARK: - Apply

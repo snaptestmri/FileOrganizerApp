@@ -26,6 +26,11 @@ struct AIClassificationView: View {
     @State private var plannedMoves: [PlannedMove] = []
     /// Dry run of the last classification: every file with its current and proposed location.
     @State private var dryRun: DryRunReport?
+    /// Every classified file (including ones already in place); the plan and dry run are rebuilt from this.
+    @State private var classifiedFiles: [PlannedMove] = []
+    /// Files the user corrected or confirmed in this dry run.
+    @State private var labeledPaths: Set<String> = []
+    @State private var labelSummary: String?
     @State private var awaitingConfirmation = false
     @State private var activeMover: AIClassifierMover?
     @State private var lastLogURL: URL?
@@ -163,7 +168,22 @@ struct AIClassificationView: View {
             // Review Section: dry run, nothing has moved yet
             if awaitingConfirmation, let dryRun {
                 VStack(alignment: .leading, spacing: 8) {
-                    DryRunListView(report: dryRun)
+                    DryRunListView(report: dryRun,
+                                   onCorrect: { row, category, subfolder in correct(row, category, subfolder) },
+                                   onConfirm: { row in confirm(row) },
+                                   labeledPaths: labeledPaths)
+                    if let labelSummary {
+                        HStack(spacing: 8) {
+                            Text(labelSummary)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Button("Show Labels File") {
+                                NSWorkspace.shared.activateFileViewerSelecting([LabelStore.shared.fileURL])
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        }
+                    }
                     if filesToMove == 0 {
                         Text("Nothing to move. Every file is already in place or already has an identical copy filed.")
                             .font(.caption)
@@ -515,6 +535,9 @@ struct AIClassificationView: View {
 
         plannedMoves = []
         dryRun = nil
+        classifiedFiles = []
+        labeledPaths = []
+        labelSummary = nil
         awaitingConfirmation = false
         lastLogURL = nil
         undoSummary = nil
@@ -531,7 +554,7 @@ struct AIClassificationView: View {
         runTask = Task {
             do {
                 // Step 1: classify only. No file is moved until the user confirms.
-                let (plan, report) = try await mover.planWithDryRun(
+                let files = try await mover.classifyAll(
                     progressCallback: { current, total, fileName, classification in
                         Task { @MainActor in
                             self.processedFiles = current
@@ -551,11 +574,13 @@ struct AIClassificationView: View {
                         }
                     }
                 )
-                
+                let (plan, report) = mover.buildPlan(from: files)
+
                 await MainActor.run {
                     self.isRunning = false
                     self.canDismiss = true
                     self.plannedMoves = plan
+                    self.classifiedFiles = files
                     self.dryRun = report
                     self.awaitingConfirmation = true
                     self.addActivity("Dry run ready: \(report.moveCount) of \(report.rows.count) files would move. Review, export, or confirm.", type: .success)
@@ -634,6 +659,43 @@ struct AIClassificationView: View {
 
     private var alreadyFiledCount: Int { plannedMoves.filter { $0.existingCopy != nil }.count }
     private var filesToMove: Int { dryRun?.moveCount ?? (plannedMoves.count - alreadyFiledCount) }
+
+    // MARK: - Corrections
+
+    /// File the row's file under the chosen folder for this run, and save the answer as a label.
+    private func correct(_ row: DryRunRow, _ category: String, _ subfolder: String) {
+        guard let mover = activeMover,
+              let index = classifiedFiles.firstIndex(where: { $0.source.path == row.sourcePath }) else { return }
+        let updated = mover.correcting(classifiedFiles[index], category: category, subfolder: subfolder)
+        classifiedFiles[index] = updated
+        rebuildPlan()
+        saveLabel(for: updated, category: category, subfolder: subfolder)
+    }
+
+    /// Record that the classifier's answer for this row is right.
+    private func confirm(_ row: DryRunRow) {
+        guard let item = classifiedFiles.first(where: { $0.source.path == row.sourcePath }) else { return }
+        saveLabel(for: item, category: item.classification.category, subfolder: item.classification.subfolder)
+    }
+
+    private func rebuildPlan() {
+        guard let mover = activeMover else { return }
+        let (plan, report) = mover.buildPlan(from: classifiedFiles)
+        plannedMoves = plan
+        dryRun = report
+    }
+
+    private func saveLabel(for item: PlannedMove, category: String, subfolder: String) {
+        let label = ClassificationLabel(item: item, correctCategory: category, correctSubfolder: subfolder)
+        do {
+            try LabelStore.shared.record(label)
+            labeledPaths.insert(item.source.path)
+            let (right, total) = LabelStore.shared.accuracy()
+            labelSummary = "\(total) labels saved on this Mac. The classifier was right on \(right) of them."
+        } catch {
+            showError(message: "Could not save label: \(error.localizedDescription)")
+        }
+    }
 
     private func cancelPlannedMoves() {
         let count = plannedMoves.count

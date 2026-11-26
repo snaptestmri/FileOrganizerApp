@@ -5,6 +5,12 @@ import AppKit
 /// Shared by the keyword and AI organizers. Nothing on disk changes while this is shown.
 struct DryRunListView: View {
     let report: DryRunReport
+    /// When set, each row gets a "Correct Folder" menu. Called with the row and the chosen pair.
+    var onCorrect: ((DryRunRow, String, String) -> Void)? = nil
+    /// When set, the menu also offers "Looks right" to confirm the classifier's answer.
+    var onConfirm: ((DryRunRow) -> Void)? = nil
+    /// Source paths the user has already labelled (corrected or confirmed).
+    var labeledPaths: Set<String> = []
     @State private var filter: Filter = .changes
     @State private var exportMessage: String?
 
@@ -75,6 +81,12 @@ struct DryRunListView: View {
                         .help(row.reason ?? "")
                 }
                 .width(min: 90, ideal: 150)
+                TableColumn("Correct Folder") { row in
+                    if onCorrect != nil, row.sourcePath != nil {
+                        correctionMenu(for: row)
+                    }
+                }
+                .width(min: onCorrect == nil ? 0 : 110, ideal: onCorrect == nil ? 0 : 140, max: onCorrect == nil ? 0 : 220)
             }
             .frame(minHeight: 180, maxHeight: 320)
 
@@ -85,6 +97,38 @@ struct DryRunListView: View {
                     .textSelection(.enabled)
             }
         }
+    }
+
+    @ViewBuilder
+    private func correctionMenu(for row: DryRunRow) -> some View {
+        let labeled = row.sourcePath.map(labeledPaths.contains) ?? false
+        Menu {
+            if let onConfirm, !row.corrected {
+                Button("Looks right") { onConfirm(row) }
+                Divider()
+            }
+            ForEach(ClassificationConstants.personalDomainCategories, id: \.self) { category in
+                Section(category) {
+                    ForEach(ClassificationConstants.personalDomainSubfolders[category] ?? [], id: \.self) { sub in
+                        Button {
+                            onCorrect?(row, category, sub)
+                        } label: {
+                            if row.category == category && row.subfolder == sub {
+                                Label(sub, systemImage: "checkmark")
+                            } else {
+                                Text(sub)
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text(row.corrected ? "Corrected" : (labeled ? "Confirmed" : "Check…"))
+                .foregroundColor(row.corrected ? .orange : (labeled ? .green : .accentColor))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Pick the right folder. Your answer is used for this run and saved as a label to improve the classifier.")
     }
 
     private var summary: String {

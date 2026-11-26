@@ -181,7 +181,7 @@ class TelemetryService {
             aggregatedMetrics.llmClassifications += 1
         case .fallback:
             aggregatedMetrics.fallbackClassifications += 1
-        case .hybrid:
+        case .hybrid, .user:
             break
         }
         

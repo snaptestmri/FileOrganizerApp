@@ -17,6 +17,9 @@ class OllamaLLMService: LLMService {
     private let topK: Int
     private let timeoutInterval: TimeInterval
     private let maxRetries: Int
+    /// Sent as Ollama's `format`: the classification JSON schema by default, or "json".
+    private let responseFormat: Any
+    private let maxResponseTokens: Int
     
     // Custom URLSession with longer timeout for Ollama
     private lazy var urlSession: URLSession = {
@@ -33,7 +36,9 @@ class OllamaLLMService: LLMService {
         topP: Double = 0.95,
         topK: Int = 40,
         timeoutInterval: TimeInterval = 120.0, // 2 minutes default (Ollama can be slow)
-        maxRetries: Int = 2
+        maxRetries: Int = 2,
+        responseFormat: Any = ClassificationSchema.jsonSchema(),
+        maxResponseTokens: Int = 300
     ) {
         guard let url = baseURL ?? URL(string: "http://localhost:11434") else {
             fatalError("Invalid Ollama base URL: http://localhost:11434")
@@ -45,30 +50,43 @@ class OllamaLLMService: LLMService {
         self.topK = topK
         self.timeoutInterval = timeoutInterval
         self.maxRetries = maxRetries
+        self.responseFormat = responseFormat
+        self.maxResponseTokens = maxResponseTokens
     }
-    
-    func generateCompletion(prompt: String) async throws -> String {
-        var requestBody: [String: Any] = [
+
+    /// The JSON body sent to /api/generate. Separate so tests can check it without a server.
+    func requestBody(prompt: String) -> [String: Any] {
+        [
             "model": model,
             "prompt": prompt,
             "stream": false,
-            "format": "json"
+            // A schema restricts the answer to valid Category/Subfolder pairs.
+            "format": responseFormat,
+            "options": [
+                "temperature": temperature,
+                "top_p": topP,
+                "top_k": topK,
+                // Room for the full JSON incl. reasoning; 200 could cut it off mid-object.
+                "num_predict": maxResponseTokens,
+            ] as [String: Any],
         ]
-        
-        let options: [String: Any] = [
-            "temperature": temperature,
-            "top_p": topP,
-            "top_k": topK,
-            "num_predict": 200
-        ]
-        requestBody["options"] = options
-        
+    }
+    
+    /// Serialized request. Keys MUST be sorted: Swift dictionaries have no stable order, and
+    /// Ollama builds its grammar in key order. With unsorted keys each schema branch listed its
+    /// fields differently, and a model that began with "confidence" was forced into whichever
+    /// branch started that way (Projects), filing every document under Projects.
+    func requestData(prompt: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: requestBody(prompt: prompt), options: [.sortedKeys])
+    }
+
+    func generateCompletion(prompt: String) async throws -> String {
         let url = baseURL.appendingPathComponent("api/generate")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeoutInterval
-        request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+        request.httpBody = try requestData(prompt: prompt)
         
         // Retry logic for timeout errors
         var lastError: Error?

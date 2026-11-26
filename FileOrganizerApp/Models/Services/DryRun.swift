@@ -26,6 +26,10 @@ struct DryRunRow: Identifiable {
     var confidence: Double? = nil
     var method: String? = nil
     var reason: String? = nil
+    /// Full path of the file now; links the row back to the file for corrections.
+    var sourcePath: String? = nil
+    /// True when the user changed the classifier's answer for this file.
+    var corrected: Bool = false
 }
 
 struct DryRunReport {
