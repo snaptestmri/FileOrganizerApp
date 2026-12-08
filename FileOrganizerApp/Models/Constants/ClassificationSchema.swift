@@ -14,6 +14,12 @@ enum ClassificationSchema {
         }
     }
 
+    /// Order of the answer's fields on the wire. Ollama's grammar follows the schema's key
+    /// order, and it MUST match the prompt's JSON examples: the model copies the examples, and
+    /// with "reasoning" anywhere but last it tries to close the object where the grammar
+    /// forbids it and loops until it runs out of tokens.
+    static let fieldOrder = ["category", "subfolder", "confidence", "reasoning"]
+
     /// One branch per category, so the subfolder list is the one that belongs to that category.
     static func jsonSchema(maxReasoningLength: Int = 160) -> [String: Any] {
         let branches: [[String: Any]] = ClassificationConstants.personalDomainCategories.map { category in
@@ -26,7 +32,7 @@ enum ClassificationSchema {
                     "confidence": ["type": "number", "minimum": 0, "maximum": 1],
                     "reasoning": ["type": "string", "maxLength": maxReasoningLength],
                 ],
-                "required": ["category", "subfolder", "confidence", "reasoning"],
+                "required": fieldOrder,
                 "additionalProperties": false,
             ]
         }

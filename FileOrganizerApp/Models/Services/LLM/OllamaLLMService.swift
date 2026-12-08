@@ -72,12 +72,14 @@ class OllamaLLMService: LLMService {
         ]
     }
     
-    /// Serialized request. Keys MUST be sorted: Swift dictionaries have no stable order, and
-    /// Ollama builds its grammar in key order. With unsorted keys each schema branch listed its
-    /// fields differently, and a model that began with "confidence" was forced into whichever
-    /// branch started that way (Projects), filing every document under Projects.
+    /// Serialized request. Key order MUST be fixed, because Ollama builds its grammar in key order:
+    /// - Unordered (plain Swift dictionaries): each schema branch listed its fields differently,
+    ///   and a model that began with "confidence" was forced into the Projects branch.
+    /// - Alphabetical (`.sortedKeys`): "reasoning" came before "subfolder", unlike the prompt's
+    ///   examples, and qwen2.5:7b looped inside "reasoning" trying to close the object.
+    /// So the answer's fields go in `ClassificationSchema.fieldOrder`, everything else sorted.
     func requestData(prompt: String) throws -> Data {
-        try JSONSerialization.data(withJSONObject: requestBody(prompt: prompt), options: [.sortedKeys])
+        try OrderedJSON.data(requestBody(prompt: prompt), keyOrder: ClassificationSchema.fieldOrder)
     }
 
     func generateCompletion(prompt: String) async throws -> String {

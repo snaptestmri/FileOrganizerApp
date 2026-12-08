@@ -31,7 +31,13 @@ final class ClassificationSchemaTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
     }
 
-    func testEverySchemaBranchSendsFieldsInTheSameOrderCategoryFirst() throws {
+    /// Order in which `keys` first appear in `text`.
+    private func order(of keys: [String], in text: Substring, pattern: (String) -> String) -> [String] {
+        keys.compactMap { key in text.range(of: pattern(key)).map { (key, $0.lowerBound) } }
+            .sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    func testEverySchemaBranchSendsFieldsInTheExampleOrder() throws {
         let data = try OllamaLLMService().requestData(prompt: "hi")
         let text = String(decoding: data, as: UTF8.self)
         // Field order inside each branch's "properties", as it appears on the wire.
@@ -39,15 +45,34 @@ final class ClassificationSchemaTests: XCTestCase {
         var rest = Substring(text)
         while let r = rest.range(of: "\"properties\":{") {
             rest = rest[r.upperBound...]
-            var keys: [String] = []
-            for key in ["category", "confidence", "reasoning", "subfolder"] {
-                if let k = rest.range(of: "\"\(key)\":{") { keys.append("\(rest.distance(from: rest.startIndex, to: k.lowerBound))|\(key)") }
-            }
-            orders.insert(keys.sorted { Int($0.split(separator: "|")[0])! < Int($1.split(separator: "|")[0])! }
-                .map { String($0.split(separator: "|")[1]) })
+            orders.insert(order(of: ClassificationSchema.fieldOrder, in: rest) { "\"\($0)\":{" })
         }
-        XCTAssertEqual(orders, [["category", "confidence", "reasoning", "subfolder"]],
-                       "all branches must list fields in one order, category first")
+        XCTAssertEqual(orders, [ClassificationSchema.fieldOrder],
+                       "all branches must list fields in one fixed order")
+        XCTAssertEqual(ClassificationSchema.fieldOrder, ["category", "subfolder", "confidence", "reasoning"])
+    }
+
+    func testRequestBytesAreTheSameEveryTime() throws {
+        let service = OllamaLLMService()
+        let first = try service.requestData(prompt: "hi")
+        for _ in 0..<5 { XCTAssertEqual(try service.requestData(prompt: "hi"), first) }
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: first) as? [String: Any])
+        XCTAssertEqual(decoded["prompt"] as? String, "hi")
+        XCTAssertEqual((decoded["options"] as? [String: Any])?["num_predict"] as? Int, 300)
+    }
+
+    /// The model copies the prompt's examples. If the schema asks for the fields in a different
+    /// order, the model tries to close the object where the grammar forbids it and loops
+    /// (qwen2.5:7b wrote `'}'}'}…` inside "reasoning" until it ran out of tokens).
+    func testSchemaOrderMatchesThePromptExamples() throws {
+        let prompt = ClassificationPromptBuilder().buildPrompt(
+            metadata: FileMetadataTestFactory.make(fileName: "a.pdf"), preCategory: nil)
+        let examples = prompt.split(separator: "\n").filter { $0.contains("{\"category\"") }
+        XCTAssertFalse(examples.isEmpty, "prompt should contain JSON examples")
+        for line in examples {
+            XCTAssertEqual(order(of: ClassificationSchema.fieldOrder, in: line) { "\"\($0)\":" },
+                           ClassificationSchema.fieldOrder, "example out of order: \(line)")
+        }
     }
 
     func testPlainJSONFormatStillAvailable() {
