@@ -10,6 +10,9 @@ import Foundation
 // MARK: - Ollama LLM Service Implementation
 
 class OllamaLLMService: LLMService {
+    /// Model used by the app and the evaluation harness. Must be pulled first: `ollama pull qwen2.5:7b`.
+    static let defaultModel = "qwen2.5:7b"
+
     private let baseURL: URL
     private let model: String
     private let temperature: Double
@@ -31,7 +34,7 @@ class OllamaLLMService: LLMService {
     
     init(
         baseURL: URL? = nil,
-        model: String = "llama3.2:3b",
+        model: String = OllamaLLMService.defaultModel,
         temperature: Double = 0.1,
         topP: Double = 0.95,
         topK: Int = 40,

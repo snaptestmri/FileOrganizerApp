@@ -101,7 +101,7 @@ final class ClassificationSchemaTests: XCTestCase {
     }
 
     private func runLive(format: Any) async throws -> (llm: Int, fallback: Int, invalid: [String], correct: Int) {
-        let model = ProcessInfo.processInfo.environment["EVAL_MODEL"] ?? "llama3.2:3b"
+        let model = ProcessInfo.processInfo.environment["EVAL_MODEL"] ?? OllamaLLMService.defaultModel
         let manager = FileClassificationManager(
             llmService: OllamaLLMService(model: model, timeoutInterval: 120, maxRetries: 0, responseFormat: format))
         manager.enableTelemetry = false

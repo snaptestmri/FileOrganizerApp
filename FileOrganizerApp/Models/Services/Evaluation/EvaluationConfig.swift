@@ -19,7 +19,7 @@ struct EvaluationConfig: Equatable, Codable {
     var maxPreviewLength: Int = 500
 
     /// Ollama / manager tuning
-    var model: String = "llama3.2:3b"
+    var model: String = OllamaLLMService.defaultModel
     var temperature: Double = 0.1
     var useExamples: Bool = true
     var promptVariant: PromptVariant = .standard

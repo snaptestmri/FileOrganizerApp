@@ -42,7 +42,7 @@ swift test --filter ClassifierComparisonTests
 ```bash
 brew install ollama
 ollama serve
-ollama pull llama3.2:3b
+ollama pull qwen2.5:7b
 ```
 
 Then choose **Ollama (Local AI)** in the app’s AI Classification flow.
