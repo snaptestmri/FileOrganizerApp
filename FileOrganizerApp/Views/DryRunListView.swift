@@ -9,6 +9,9 @@ struct DryRunListView: View {
     var onCorrect: ((DryRunRow, String, String) -> Void)? = nil
     /// When set, the menu also offers "Looks right" to confirm the classifier's answer.
     var onConfirm: ((DryRunRow) -> Void)? = nil
+    /// When set, folder rows get the "Keep together / Sort individually / Leave in place" menu.
+    /// The category and subfolder are those the folder should go to, if known.
+    var onChooseFolder: ((DryRunRow, FolderChoice, String?, String?) -> Void)? = nil
     /// When set, a row with an unknown name asks about it. Called with the name and the user's answer.
     var onAnswerPerson: ((String, Bool) -> Void)? = nil
     /// Source paths the user has already labelled (corrected or confirmed).
@@ -70,7 +73,8 @@ struct DryRunListView: View {
 
             Table(visibleRows) {
                 TableColumn("File Name") { row in
-                    Text(row.fileName).lineLimit(1).truncationMode(.middle).help(row.fileName)
+                    Label(row.title, systemImage: row.kind == .file ? "doc" : "folder")
+                        .lineLimit(1).truncationMode(.middle).help(row.title)
                 }
                 .width(min: 120, ideal: 170)
                 TableColumn("Current Location") { row in
@@ -95,7 +99,9 @@ struct DryRunListView: View {
                 }
                 .width(min: 90, ideal: 150)
                 TableColumn("Correct Folder") { row in
-                    if onCorrect != nil, row.sourcePath != nil {
+                    if row.kind != .file {
+                        if onChooseFolder != nil { folderMenu(for: row) }
+                    } else if onCorrect != nil, row.sourcePath != nil {
                         correctionMenu(for: row)
                     }
                 }
@@ -124,16 +130,45 @@ struct DryRunListView: View {
     }
 
     @ViewBuilder
+    private func personQuestion(for row: DryRunRow) -> some View {
+        if let onAnswerPerson, let name = row.suggestedName {
+            Section("Is this about \(name)?") {
+                Button("Yes, file under \(name)") { onAnswerPerson(name, true) }
+                Button("No, not another person") { onAnswerPerson(name, false) }
+            }
+            Divider()
+        }
+    }
+
+    private func folderMenu(for row: DryRunRow) -> some View {
+        Menu {
+            personQuestion(for: row)
+            ForEach(FolderChoice.allCases, id: \.self) { choice in
+                Button(choice.title) { onChooseFolder?(row, choice, row.category, row.subfolder) }
+            }
+            Divider()
+            Menu("Keep together in…") {
+                ForEach(ClassificationConstants.personalDomainCategories, id: \.self) { category in
+                    Section(category) {
+                        ForEach(ClassificationConstants.personalDomainSubfolders[category] ?? [], id: \.self) { sub in
+                            Button(sub) { onChooseFolder?(row, .keepTogether, category, sub) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text(row.suggestedName != nil ? "Answer…" : "Folder…").foregroundColor(.accentColor)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Choose what happens to this folder. Your choice is remembered for later runs.")
+    }
+
+    @ViewBuilder
     private func correctionMenu(for row: DryRunRow) -> some View {
         let labeled = row.sourcePath.map(labeledPaths.contains) ?? false
         Menu {
-            if let onAnswerPerson, let name = row.suggestedName {
-                Section("Is this about \(name)?") {
-                    Button("Yes, file under \(name)") { onAnswerPerson(name, true) }
-                    Button("No, not another person") { onAnswerPerson(name, false) }
-                }
-                Divider()
-            }
+            personQuestion(for: row)
             if let onConfirm, row.method != ClassificationMethod.user.rawValue {
                 Button("Looks right") { onConfirm(row) }
                 Divider()
@@ -163,20 +198,20 @@ struct DryRunListView: View {
     }
 
     private var summary: String {
-        var parts = ["\(report.rows.count) files checked", "\(report.moveCount) would move"]
+        var parts = ["\(report.rows.count - report.count(.opened)) items checked", "\(report.moveSummary) would move"]
         if report.reviewCount > 0 { parts.append("\(report.reviewCount) need review") }
         let renamed = report.count(.moveRenamed)
         if renamed > 0 { parts.append("\(renamed) of them renamed to avoid a name clash") }
         let dup = report.count(.alreadyThere)
         if dup > 0 { parts.append("\(dup) skipped: identical copy already there") }
-        let same = report.count(.noChange) + report.count(.noRule)
+        let same = report.count(.noChange) + report.count(.noRule) + report.count(.leftInPlace)
         if same > 0 { parts.append("\(same) stay where they are") }
         return parts.joined(separator: " · ")
     }
 
     private func proposed(_ row: DryRunRow) -> String {
         let folder = DryRunReport.display(row.proposedLocation)
-        return row.proposedName == row.fileName ? folder : "\(folder) as \(row.proposedName)"
+        return row.kind == .set || row.proposedName == row.fileName ? folder : "\(folder) as \(row.proposedName)"
     }
 
     /// Confidence, then why the file was given this folder.

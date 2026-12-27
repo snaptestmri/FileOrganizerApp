@@ -173,6 +173,7 @@ struct AIClassificationView: View {
                     DryRunListView(report: dryRun,
                                    onCorrect: { row, category, subfolder in correct(row, category, subfolder) },
                                    onConfirm: { row in confirm(row) },
+                                   onChooseFolder: chooseFolder,
                                    onAnswerPerson: { name, isPerson in answerPerson(name, isPerson) },
                                    labeledPaths: labeledPaths)
                     if let labelSummary {
@@ -188,7 +189,7 @@ struct AIClassificationView: View {
                         }
                     }
                     if dryRun.reviewCount > 0 {
-                        Text("\(dryRun.reviewCount) files need review. They stay where they are until you answer in the Correct Folder column.")
+                        Text("\(dryRun.reviewCount) items need review. They stay where they are until you answer in the Correct Folder column.")
                             .font(.caption)
                             .foregroundColor(.orange)
                     } else if filesToMove == 0 {
@@ -337,7 +338,7 @@ struct AIClassificationView: View {
                     .buttonStyle(.bordered)
 
                     if filesToMove > 0 {
-                        Button("Move \(filesToMove) Files") {
+                        Button("Move \(dryRun?.moveSummary ?? "\(filesToMove) files")") {
                             applyPlannedMoves()
                         }
                         .buttonStyle(.borderedProminent)
@@ -572,7 +573,8 @@ struct AIClassificationView: View {
             sourceFolder: sourceFolder,
             classificationManager: manager,
             profile: profileStore.profile,
-            knownPeople: profileStore.knownPeople
+            knownPeople: profileStore.knownPeople,
+            folderDecisions: .shared
         )
         activeMover = mover
 
@@ -605,9 +607,9 @@ struct AIClassificationView: View {
                     self.classifiedFiles = files
                     self.dryRun = report
                     self.awaitingConfirmation = true
-                    self.addActivity("Dry run ready: \(report.moveCount) of \(report.rows.count) files would move. Review, export, or confirm.", type: .success)
+                    self.addActivity("Dry run ready: \(report.moveSummary) would move. Review, export, or confirm.", type: .success)
                     if report.reviewCount > 0 {
-                        self.addActivity("\(report.reviewCount) files need review: the folder or the person is not certain, so they stay put until you check them.", type: .warning)
+                        self.addActivity("\(report.reviewCount) items need review: the folder or the person is not certain, so they stay put until you check them.", type: .warning)
                     }
                 }
             } catch is CancellationError {
@@ -707,6 +709,54 @@ struct AIClassificationView: View {
         saveLabel(for: item, category: item.classification.category, subfolder: item.classification.subfolder)
     }
 
+    /// Save the choice, then plan again. Answers already given for other items are kept.
+    private func chooseFolder(_ row: DryRunRow, _ choice: FolderChoice, _ category: String?, _ subfolder: String?) {
+        guard let mover = activeMover, !isRunning else { return }
+        do {
+            try mover.choose(choice, for: row, category: category, subfolder: subfolder)
+        } catch {
+            showError(message: "Could not save your choice: \(error.localizedDescription)")
+            return
+        }
+        isRunning = true
+        awaitingConfirmation = false   // the plan on screen is out of date until this finishes
+        canDismiss = false
+        progress = 0
+        addActivity("\(row.fileName): \(choice.title.lowercased())", type: .info)
+        let known = classifiedFiles
+        runTask = Task {
+            do {
+                let files = try await mover.classifyAll(
+                    reusing: known,
+                    progressCallback: { current, total, fileName, classification in
+                        Task { @MainActor in
+                            self.processedFiles = current
+                            self.totalFiles = total
+                            self.progress = total > 0 ? Double(current) / Double(total) : 0
+                            self.currentFile = fileName
+                            self.currentClassification = classification
+                        }
+                    }
+                )
+                await MainActor.run {
+                    self.classifiedFiles = files
+                    self.rebuildPlan()
+                    self.awaitingConfirmation = true
+                    self.isRunning = false
+                    self.canDismiss = true
+                }
+            } catch {
+                await MainActor.run {
+                    // The old plan no longer matches the saved choice, so it must not be applied.
+                    self.isRunning = false
+                    self.canDismiss = true
+                    self.plannedMoves = []
+                    self.addActivity("Stopped. Run the classification again to see the new plan.", type: .warning)
+                }
+            }
+        }
+    }
+
     /// Save the answer about a new name and apply it to every file in this dry run.
     private func answerPerson(_ name: String, _ isPerson: Bool) {
         guard let mover = activeMover else { return }
@@ -770,7 +820,7 @@ struct AIClassificationView: View {
     private func undo(logAt logURL: URL) {
         do {
             let undo = try AIClassifierMover.undo(logAt: logURL)
-            var parts = ["Restored \(undo.restored) files to their original location."]
+            var parts = ["Restored \(undo.restored) items to their original location."]
             if undo.conflicts > 0 { parts.append("\(undo.conflicts) left in place because the original name is now taken.") }
             if undo.missing > 0 { parts.append("\(undo.missing) were no longer in their organised folder.") }
             if undo.errors > 0 { parts.append("\(undo.errors) could not be moved back.") }
