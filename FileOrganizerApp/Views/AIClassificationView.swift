@@ -35,6 +35,8 @@ struct AIClassificationView: View {
     @State private var activeMover: AIClassifierMover?
     @State private var lastLogURL: URL?
     @State private var undoSummary: String?
+    /// Log left by a run that stopped partway (for example, the app quit while moving files).
+    @State private var interruptedLogURL: URL?
     @State private var runTask: Task<Void, Never>?
     @State private var isApplying = false
 
@@ -184,7 +186,11 @@ struct AIClassificationView: View {
                             .font(.caption)
                         }
                     }
-                    if filesToMove == 0 {
+                    if dryRun.reviewCount > 0 {
+                        Text("\(dryRun.reviewCount) files need review. They stay where they are unless you choose \"Looks right\" or pick a folder in the Correct Folder column.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    } else if filesToMove == 0 {
                         Text("Nothing to move. Every file is already in place or already has an identical copy filed.")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -192,6 +198,19 @@ struct AIClassificationView: View {
                 }
                 .padding()
                 .background(Color.purple.opacity(0.06))
+                .cornerRadius(12)
+            }
+
+            if !isRunning && !awaitingConfirmation, let interruptedLogURL {
+                HStack {
+                    Text("An earlier run in this folder was interrupted. You can put the files it moved back.")
+                        .font(.caption)
+                    Spacer()
+                    Button("Undo Interrupted Run") { undo(logAt: interruptedLogURL) }
+                        .buttonStyle(.bordered)
+                }
+                .padding()
+                .background(Color.orange.opacity(0.1))
                 .cornerRadius(12)
             }
 
@@ -375,6 +394,7 @@ struct AIClassificationView: View {
                 selectedServiceType = .fallback
             }
             updateClassificationManager()
+            refreshInterruptedLog()
         }
     }
     
@@ -497,6 +517,9 @@ struct AIClassificationView: View {
         let promptBuilder = ClassificationPromptBuilder()
         promptBuilder.userProfile = profileStore.profile
         promptBuilder.knownPeople = profileStore.knownPeople
+        // Labels stay on this Mac: only the local model sees them as examples.
+        promptBuilder.pastAnswers = PastAnswers(labels: LabelStore.shared.labels(),
+                                                shareWithLLM: selectedServiceType == .ollama)
 
         classificationManager = FileClassificationManager(
             llmService: llmService,
@@ -508,6 +531,7 @@ struct AIClassificationView: View {
     }
     
     private func startClassification() {
+        updateClassificationManager()   // picks up labels saved since the last run
         guard let manager = classificationManager else {
             showError(message: "Please select a classification service")
             return
@@ -562,15 +586,12 @@ struct AIClassificationView: View {
                             self.progress = total > 0 ? Double(current) / Double(total) : 0.0
                             self.currentFile = fileName
                             self.currentClassification = classification
-                            
-                            if let classification = classification {
-                                self.addActivity("Classified: \(fileName) → \(classification)", type: .processing)
-                            }
                         }
                     },
                     classificationCallback: { metadata, result, destination in
                         Task { @MainActor in
                             self.classifications.append((metadata, result, destination))
+                            self.logClassification(metadata, result, destination)
                         }
                     }
                 )
@@ -584,6 +605,9 @@ struct AIClassificationView: View {
                     self.dryRun = report
                     self.awaitingConfirmation = true
                     self.addActivity("Dry run ready: \(report.moveCount) of \(report.rows.count) files would move. Review, export, or confirm.", type: .success)
+                    if report.reviewCount > 0 {
+                        self.addActivity("\(report.reviewCount) files need review: the classifier was not sure, so they stay put until you check them.", type: .warning)
+                    }
                 }
             } catch is CancellationError {
                 await MainActor.run {
@@ -674,7 +698,11 @@ struct AIClassificationView: View {
 
     /// Record that the classifier's answer for this row is right.
     private func confirm(_ row: DryRunRow) {
-        guard let item = classifiedFiles.first(where: { $0.source.path == row.sourcePath }) else { return }
+        guard let mover = activeMover,
+              let index = classifiedFiles.firstIndex(where: { $0.source.path == row.sourcePath }) else { return }
+        let item = mover.confirming(classifiedFiles[index])
+        classifiedFiles[index] = item
+        rebuildPlan()
         saveLabel(for: item, category: item.classification.category, subfolder: item.classification.subfolder)
     }
 
@@ -704,8 +732,26 @@ struct AIClassificationView: View {
         addActivity("Cancelled. \(count) planned moves discarded; no files were moved.", type: .warning)
     }
 
+    private func refreshInterruptedLog() {
+        interruptedLogURL = MoveLog.interrupted(in: URL(fileURLWithPath: folderPath))
+    }
+
+    /// "name → folder (85%, llm): why". The same reason is in the dry-run table and its CSV.
+    private func logClassification(_ metadata: FileMetadata, _ result: ClassificationResult, _ destination: OrganizeDestination) {
+        let folder = destination.relativePath(profile: profileStore.profile)
+        let confidence = Int((result.confidence * 100).rounded())
+        addActivity("Classified: \(metadata.fileName) → \(folder) (\(confidence)%, \(result.method.rawValue)): \(result.reasoning ?? "no reason given")",
+                    type: result.needsReview ? .warning : .processing)
+    }
+
     private func undoLastRun() {
         guard let logURL = lastLogURL else { return }
+        undo(logAt: logURL)
+        // Anything left over stays in the log, so the button remains for a retry.
+        lastLogURL = FileManager.default.fileExists(atPath: logURL.path) ? logURL : nil
+    }
+
+    private func undo(logAt logURL: URL) {
         do {
             let undo = try AIClassifierMover.undo(logAt: logURL)
             var parts = ["Restored \(undo.restored) files to their original location."]
@@ -714,8 +760,7 @@ struct AIClassificationView: View {
             if undo.errors > 0 { parts.append("\(undo.errors) could not be moved back.") }
             undoSummary = parts.joined(separator: " ")
             addActivity(undoSummary ?? "", type: undo.errors > 0 ? .warning : .success)
-            // Anything left over stays in the log, so the button remains for a retry.
-            lastLogURL = FileManager.default.fileExists(atPath: logURL.path) ? logURL : nil
+            refreshInterruptedLog()
         } catch {
             showError(message: "Undo failed: \(error.localizedDescription)")
         }

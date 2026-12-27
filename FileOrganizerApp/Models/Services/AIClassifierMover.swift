@@ -14,9 +14,13 @@ struct PlannedMove: Identifiable {
     var existingCopy: URL? = nil
     /// What the classifier said, when the user has since corrected `classification`.
     var predicted: ClassificationResult? = nil
+    /// True when the user said the proposed folder is right.
+    var confirmed = false
 
     var fileName: String { source.lastPathComponent }
     var isCorrected: Bool { predicted != nil }
+    /// A guess nobody has checked: listed in the dry run but never moved.
+    var needsReview: Bool { classification.needsReview && !confirmed }
 }
 
 /// Record of a completed apply, written next to the organised files so the run can be undone.
@@ -29,6 +33,10 @@ struct MoveLog: Codable {
     let createdAt: Date
     let sourceFolder: String
     var entries: [Entry]
+
+    /// Extension of the log while a run is moving files. One still there later means the run
+    /// was cut short; it holds everything needed to undo the moves that did happen.
+    static let inProgressExtension = "jsonl"
 
     /// Hidden folder inside the organised folder. Hidden, so recursive scans skip it.
     static let directoryName = ".fileorganizer"
@@ -47,21 +55,51 @@ struct MoveLog: Codable {
             .first
     }
 
+    /// Most recent log left behind by a run that never finished, if any.
+    static func interrupted(in sourceFolder: URL) -> URL? {
+        let logs = (try? FileManager.default.contentsOfDirectory(
+            at: directory(in: sourceFolder), includingPropertiesForKeys: nil)) ?? []
+        return logs
+            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == inProgressExtension }
+            .max { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Reads a finished log, or an in-progress one (a header line, then one line per move).
     static func load(from url: URL) throws -> MoveLog {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(MoveLog.self, from: Data(contentsOf: url))
+        let data = try Data(contentsOf: url)
+        guard url.pathExtension == inProgressExtension else {
+            return try decoder.decode(MoveLog.self, from: data)
+        }
+        let lines = data.split(separator: 0x0A)
+        var log = try decoder.decode(MoveLog.self, from: Data(lines.first ?? Data()))
+        // A line cut off by a crash was written before its move started, so skipping it is safe.
+        log.entries += lines.dropFirst().compactMap { try? decoder.decode(Entry.self, from: Data($0)) }
+        return log
+    }
+
+    /// Replaces the log at `url` with this one, in the format its extension calls for.
+    func save(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        // An in-progress log needs its header on a single line.
+        encoder.outputFormatting = url.pathExtension == Self.inProgressExtension ? [.sortedKeys] : [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    /// Path for this run's log.
+    func url(in sourceFolder: URL, inProgress: Bool) -> URL {
+        MoveLog.directory(in: sourceFolder)
+            .appendingPathComponent("moves-\(MoveLog.fileStamp(createdAt))")
+            .appendingPathExtension(inProgress ? Self.inProgressExtension : "json")
     }
 
     func write(in sourceFolder: URL) throws -> URL {
         let dir = MoveLog.directory(in: sourceFolder)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let stamp = MoveLog.fileStamp(createdAt)
-        let url = dir.appendingPathComponent("moves-\(stamp).json")
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(self).write(to: url, options: .atomic)
+        let url = url(in: sourceFolder, inProgress: false)
+        try save(to: url)
         return url
     }
 
@@ -70,6 +108,39 @@ struct MoveLog: Codable {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss-SSS"
         return f.string(from: date)
+    }
+}
+
+/// Records each move on disk before it happens, so a crash partway can still be undone.
+private final class MoveJournal {
+    let url: URL
+    private let handle: FileHandle
+
+    init(for log: MoveLog, in sourceFolder: URL) throws {
+        try FileManager.default.createDirectory(at: MoveLog.directory(in: sourceFolder), withIntermediateDirectories: true)
+        url = log.url(in: sourceFolder, inProgress: true)
+        try log.save(to: url)
+        handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([0x0A]))
+    }
+
+    func willMove(_ entry: MoveLog.Entry) throws {
+        var line = try JSONEncoder().encode(entry)
+        line.append(0x0A)
+        try handle.write(contentsOf: line)
+    }
+
+    /// Swap the journal for the finished log. If that cannot be written, the journal is kept.
+    func finish(with log: MoveLog, in sourceFolder: URL) -> URL? {
+        try? handle.close()
+        guard !log.entries.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        guard let finished = try? log.write(in: sourceFolder) else { return url }
+        try? FileManager.default.removeItem(at: url)
+        return finished
     }
 }
 
@@ -171,6 +242,7 @@ class AIClassifierMover {
     }
 
     /// Turn classified files into the moves a real run would make and the dry-run report.
+    /// Low-confidence files are reported as `needsReview` and left out of the moves.
     /// Pure apart from reading the disk to spot identical copies; nothing is changed.
     func buildPlan(from files: [PlannedMove]) -> (plan: [PlannedMove], report: DryRunReport) {
         var planner = DryRunPlanner(sourceFolder: sourceFolder)
@@ -178,7 +250,15 @@ class AIClassifierMover {
         var plan: [PlannedMove] = []
 
         for item in files {
-            let (action, landing) = planner.decide(source: item.source, targetFolder: item.targetFolder)
+            var next = planner
+            var (action, landing) = next.decide(source: item.source, targetFolder: item.targetFolder)
+            if action.movesFile && item.needsReview {
+                // Not moving, so it must not reserve a name in the target folder.
+                action = .needsReview
+                landing = item.targetFolder.appendingPathComponent(item.fileName)
+            } else {
+                planner = next
+            }
             let c = item.classification
             report.rows.append(DryRunRow(
                 fileName: item.fileName,
@@ -194,7 +274,7 @@ class AIClassifierMover {
                 sourcePath: item.source.path,
                 corrected: item.isCorrected
             ))
-            if action == .noChange { continue }   // already in the right folder
+            if action == .noChange || action == .needsReview { continue }
             var move = item
             move.existingCopy = action == .alreadyThere ? landing : nil
             plan.append(move)
@@ -206,9 +286,9 @@ class AIClassifierMover {
     /// Keeps the classifier's original answer in `predicted` so it can be saved as a label.
     func correcting(_ item: PlannedMove, category: String, subfolder: String) -> PlannedMove {
         let original = item.predicted ?? item.classification
-        // Picking the classifier's own answer again undoes the correction.
+        // Picking the classifier's own answer undoes the correction and confirms that answer.
         if original.category == category && original.subfolder == subfolder {
-            return entry(source: item.source, metadata: item.metadata, classification: original)
+            return confirming(entry(source: item.source, metadata: item.metadata, classification: original))
         }
         let corrected = ClassificationResult(
             category: category,
@@ -219,6 +299,13 @@ class AIClassifierMover {
         )
         var updated = entry(source: item.source, metadata: item.metadata, classification: corrected)
         updated.predicted = original
+        return updated
+    }
+
+    /// The same file, approved by the user for the folder it already has.
+    func confirming(_ item: PlannedMove) -> PlannedMove {
+        var updated = item
+        updated.confirmed = true
         return updated
     }
 
@@ -242,6 +329,7 @@ class AIClassifierMover {
     // MARK: - Apply
 
     /// Move the planned files and record every move in a `MoveLog` so the run can be undone.
+    /// Each move is written to disk before it happens. Throws, with nothing moved, if no log can be made.
     /// Returns the results and the log file URL (nil when nothing moved).
     func applyMoves(
         _ plan: [PlannedMove],
@@ -250,6 +338,7 @@ class AIClassifierMover {
         let startTime = Date()
         let fm = FileManager.default
         var log = MoveLog(createdAt: startTime, sourceFolder: sourceFolder.path, entries: [])
+        var journal: MoveJournal?
         var moved = 0
         var skipped = 0
         var errors = 0
@@ -270,11 +359,15 @@ class AIClassifierMover {
             case .moveTo(let url):
                 target = url
             }
+            let record = MoveLog.Entry(from: item.source.path, to: target.path)
+            let activeJournal = try journal ?? MoveJournal(for: log, in: sourceFolder)
+            journal = activeJournal
             do {
+                try activeJournal.willMove(record)
                 // Create the folder only now, for a file that is about to arrive.
                 try fm.createDirectory(at: item.targetFolder, withIntermediateDirectories: true)
                 try fm.moveItem(at: item.source, to: target)
-                log.entries.append(.init(from: item.source.path, to: target.path))
+                log.entries.append(record)
                 moved += 1
                 // Don't leave behind source folders this move emptied.
                 FileScanning.removeEmptyFolders(from: item.source.deletingLastPathComponent(), upTo: sourceFolder)
@@ -286,7 +379,7 @@ class AIClassifierMover {
             }
         }
 
-        let logURL = log.entries.isEmpty ? nil : try log.write(in: sourceFolder)
+        let logURL = journal?.finish(with: log, in: sourceFolder)
 
         let results = FileMoveResults(
             processedFiles: plan.count,
@@ -339,10 +432,7 @@ class AIClassifierMover {
         } else {
             var rest = log
             rest.entries = remaining.reversed()
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try? encoder.encode(rest).write(to: logURL, options: .atomic)
+            try? rest.save(to: logURL)
         }
 
         return UndoResults(restored: restored, missing: missing, conflicts: conflicts, errors: errors)

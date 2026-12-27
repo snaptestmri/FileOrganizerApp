@@ -16,6 +16,7 @@ struct DryRunListView: View {
 
     enum Filter: String, CaseIterable, Identifiable {
         case changes = "Will Move"
+        case review = "Needs Review"
         case unchanged = "Won't Move"
         case all = "All Files"
         var id: String { rawValue }
@@ -24,9 +25,19 @@ struct DryRunListView: View {
     private var visibleRows: [DryRunRow] {
         switch filter {
         case .changes: return report.rows.filter { $0.action.movesFile }
-        case .unchanged: return report.rows.filter { !$0.action.movesFile }
+        case .review: return report.rows.filter { $0.action == .needsReview }
+        case .unchanged: return report.rows.filter { !$0.action.movesFile && $0.action != .needsReview }
         case .all: return report.rows
         }
+    }
+
+    /// Only the AI organizer can check a folder, so only it gets the review tab.
+    private var filters: [Filter] {
+        Filter.allCases.filter { $0 != .review || onCorrect != nil }
+    }
+
+    private func title(_ filter: Filter) -> String {
+        filter == .review ? "\(filter.rawValue) (\(report.reviewCount))" : filter.rawValue
     }
 
     var body: some View {
@@ -50,7 +61,7 @@ struct DryRunListView: View {
                 .foregroundColor(.secondary)
 
             Picker("Show", selection: $filter) {
-                ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(filters) { Text(title($0)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -59,21 +70,21 @@ struct DryRunListView: View {
                 TableColumn("File Name") { row in
                     Text(row.fileName).lineLimit(1).truncationMode(.middle).help(row.fileName)
                 }
-                .width(min: 140, ideal: 220)
+                .width(min: 120, ideal: 170)
                 TableColumn("Current Location") { row in
                     Text(DryRunReport.display(row.currentLocation))
                         .lineLimit(1).truncationMode(.head)
                         .foregroundColor(.secondary)
                         .help(DryRunReport.display(row.currentLocation))
                 }
-                .width(min: 110, ideal: 170)
+                .width(min: 90, ideal: 120)
                 TableColumn("Proposed Location") { row in
                     Text(proposed(row))
                         .lineLimit(1).truncationMode(.head)
                         .foregroundColor(row.action.movesFile ? .purple : .secondary)
                         .help(proposed(row))
                 }
-                .width(min: 110, ideal: 190)
+                .width(min: 110, ideal: 150)
                 TableColumn("Action") { row in
                     Text(row.action.rawValue)
                         .font(.caption)
@@ -86,9 +97,20 @@ struct DryRunListView: View {
                         correctionMenu(for: row)
                     }
                 }
-                .width(min: onCorrect == nil ? 0 : 110, ideal: onCorrect == nil ? 0 : 140, max: onCorrect == nil ? 0 : 220)
+                .width(min: onCorrect == nil ? 0 : 90, ideal: onCorrect == nil ? 0 : 110, max: onCorrect == nil ? 0 : 220)
+                TableColumn("Reason") { row in
+                    Text(reason(row))
+                        .font(.caption)
+                        .lineLimit(1).truncationMode(.tail)
+                        .foregroundColor(.secondary)
+                        .help(reason(row))
+                }
+                .width(min: 120, ideal: 240)
             }
             .frame(minHeight: 180, maxHeight: 320)
+            .onAppear {
+                if report.moveCount == 0 && report.reviewCount > 0 { filter = .review }
+            }
 
             if let exportMessage {
                 Text(exportMessage)
@@ -103,7 +125,7 @@ struct DryRunListView: View {
     private func correctionMenu(for row: DryRunRow) -> some View {
         let labeled = row.sourcePath.map(labeledPaths.contains) ?? false
         Menu {
-            if let onConfirm, !row.corrected {
+            if let onConfirm, row.method != ClassificationMethod.user.rawValue {
                 Button("Looks right") { onConfirm(row) }
                 Divider()
             }
@@ -133,6 +155,7 @@ struct DryRunListView: View {
 
     private var summary: String {
         var parts = ["\(report.rows.count) files checked", "\(report.moveCount) would move"]
+        if report.reviewCount > 0 { parts.append("\(report.reviewCount) need review") }
         let renamed = report.count(.moveRenamed)
         if renamed > 0 { parts.append("\(renamed) of them renamed to avoid a name clash") }
         let dup = report.count(.alreadyThere)
@@ -147,11 +170,18 @@ struct DryRunListView: View {
         return row.proposedName == row.fileName ? folder : "\(folder) as \(row.proposedName)"
     }
 
+    /// Confidence, then why the file was given this folder.
+    private func reason(_ row: DryRunRow) -> String {
+        [row.confidence.map { "\(Int(($0 * 100).rounded()))%" }, row.reason]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+    }
+
     private func color(for action: DryRunRow.Action) -> Color {
         switch action {
         case .move: return .primary
         case .moveRenamed: return .orange
-        case .alreadyThere: return .orange
+        case .alreadyThere, .needsReview: return .orange
         case .noChange, .noRule: return .secondary
         }
     }

@@ -6,6 +6,7 @@ struct DryRunRow: Identifiable {
         case move = "Move"
         case moveRenamed = "Move (renamed)"
         case alreadyThere = "Skip: identical copy already there"
+        case needsReview = "Needs review: low confidence"
         case noChange = "No change: already in place"
         case noRule = "No change: no matching rule"
 
@@ -39,6 +40,9 @@ struct DryRunReport {
 
     func count(_ action: DryRunRow.Action) -> Int { rows.filter { $0.action == action }.count }
     var moveCount: Int { rows.filter { $0.action.movesFile }.count }
+
+    /// Files held back until the user checks the proposed folder.
+    var reviewCount: Int { count(.needsReview) }
 
     static let csvHeader = "File Name,Current Location,Proposed Location,Proposed Name,Action,Category,Subfolder,Confidence,Method,Reason"
 
