@@ -49,7 +49,7 @@ Containers are recognized by position, ignoring letter case:
 
 - the folder being organized
 - `[prefix/]Category` and `[prefix/]Category/Subfolder`, where the pair is in the organizer's taxonomy
-- the prefix folders themselves: `region`, `Others`, `Others/person`, `Others/person/region`
+- the prefix folders themselves: `region`, `Others`, `Others/person`, `Others/person/region`. A top-level region or `Others` folder counts only if category folders are inside it, so the user's own `India` folder is treated like any other
 
 The AI organizer uses `ClassificationSchema.validPairs`. The keyword organizer uses the category and subfolder pairs in its rules.
 
@@ -65,7 +65,7 @@ Loose files directly inside `Category/Subfolder/` are still checked on each run,
 
 Visit folders deepest first. For each folder that is not a container, protected or already filed:
 
-1. Collect its items. A subfolder that passed counts as **one item with one theme**. A subfolder that failed contributes **each of its themes**. A protected folder counts as one item, known only by its name.
+1. Collect its items. A subfolder that passed counts as **one item with one theme**. A subfolder that failed contributes **each of its themes**, by having its own items weighed in the parent. A protected folder counts as one item, known only by its name.
 2. Run the theme test (§5) on those items.
 3. Record **one theme**, **different themes** or **unsure**.
 
@@ -212,7 +212,7 @@ Choices are appended to `folder-decisions.jsonl`, next to `labels.jsonl` in Appl
 - the choice, and the category and subfolder if the user picked them
 - the date, and what the theme test had said
 
-A choice applies only to that exact folder, not to others with the same name. If a folder is renamed or moved, it is tested again.
+A choice applies only to that exact folder, not to others with the same name. If a folder is renamed or moved, it is tested again. After each run, choices for folders that are gone are forgotten, so a new folder with the same name is tested afresh.
 
 If a parent now stays whole, it moves with everything in it, whatever was chosen earlier for its subfolders. The exception is **Leave in place**: a parent containing such a folder is held for review.
 
@@ -225,7 +225,7 @@ A bundle lands at `[prefix/]Category/Subfolder/<folder name>/`.
 - **AI organizer:** `classifyFile` runs once, on metadata that describes the folder: its name, an empty extension, and a preview made of the theme and item names. The preview goes only where file previews go today.
 - **Keyword organizer:** see §10.
 - **Low confidence:** the existing `needsReview` rule applies. A bundle moves only if both the theme test and the destination are confident, or the user confirms it.
-- **Person and region:** taken from the folder name. If it gives none, use the person or region that at least 80% of the loose files resolve to. Names in the preview are not used, so one mention of a person cannot send a whole folder to `Others/`.
+- **Person and region:** taken from the folder name. If it gives none, use the person or region that at least 80% of the loose files resolve to. Names in the preview are not used, so one mention of a person cannot send a whole folder to `Others/`. A new name is held with the same question as for files: is this about that person?
 
 ### Name clashes
 
