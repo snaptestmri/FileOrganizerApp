@@ -106,6 +106,51 @@ enum FileScanning {
         return .moveTo(folder.appendingPathComponent(renamed))
     }
 
+    // MARK: - Whole folders
+
+    /// Relative path of everything in `folder` at every depth, hidden items included, except .DS_Store.
+    /// Nil when part of it cannot be read.
+    static func contentPaths(of folder: URL) -> [String]? {
+        guard let paths = try? FileManager.default.subpathsOfDirectory(atPath: folder.path) else { return nil }
+        return paths.filter { ($0 as NSString).lastPathComponent != ".DS_Store" }.sorted()
+    }
+
+    /// True when both folders hold the same paths with the same contents.
+    static func sameFolderContent(_ a: URL, _ b: URL) -> Bool {
+        guard let paths = contentPaths(of: a), paths == contentPaths(of: b) else { return false }
+        let fm = FileManager.default
+        return paths.allSatisfy { path in
+            let x = a.appendingPathComponent(path), y = b.appendingPathComponent(path)
+            let type = (try? fm.attributesOfItem(atPath: x.path))?[.type] as? FileAttributeType
+            guard let type, type == (try? fm.attributesOfItem(atPath: y.path))?[.type] as? FileAttributeType else { return false }
+            switch type {
+            case .typeDirectory: return true
+            case .typeSymbolicLink:
+                return (try? fm.destinationOfSymbolicLink(atPath: x.path)) == (try? fm.destinationOfSymbolicLink(atPath: y.path))
+            default: return sameContent(x, y)
+            }
+        }
+    }
+
+    /// Like `placement(of:in:)`, for a folder. Folders are never merged.
+    static func folderPlacement(of source: URL, in target: URL) -> Placement {
+        let candidate = target.appendingPathComponent(source.lastPathComponent)
+        guard FileManager.default.fileExists(atPath: candidate.path) else { return .moveTo(candidate) }
+        if sameFolderContent(source, candidate) { return .identicalExists(candidate) }
+        return .moveTo(timestamped(source, in: target))
+    }
+
+    /// The whole name keeps its dots: "App v1.2" has no extension.
+    static func timestamped(_ folder: URL, in target: URL) -> URL {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        return target.appendingPathComponent("\(folder.lastPathComponent)_\(stamp)")
+    }
+
+    static func isInside(_ url: URL, _ folder: URL) -> Bool {
+        let inner = url.standardizedFileURL.path.lowercased(), outer = folder.standardizedFileURL.path.lowercased()
+        return inner == outer || inner.hasPrefix(outer + "/")
+    }
+
     static func isSameFolder(_ a: URL, _ b: URL) -> Bool {
         a.standardizedFileURL.resolvingSymlinksInPath().path
             == b.standardizedFileURL.resolvingSymlinksInPath().path
