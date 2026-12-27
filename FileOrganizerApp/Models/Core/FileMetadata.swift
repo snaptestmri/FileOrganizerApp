@@ -168,6 +168,20 @@ struct FileMetadata: Codable {
         )
     }
     
+    /// Describes a folder to the classifier, which otherwise sees single files.
+    /// `intent` is what its files point to; it counts only when the folder's own name says nothing.
+    static func folder(named name: String, preview: String?, intent: String? = nil) -> FileMetadata {
+        FileMetadata(
+            fileName: name, fileExtension: "", fileNameWithoutExtension: name, fullPath: nil, parentFolder: nil,
+            fileSize: 0, fileSizeFormatted: "", creationDate: nil, modificationDate: nil,
+            fileType: "public.folder", mimeType: nil,
+            isDirectory: true, isHidden: false, isPackage: false,
+            contentPreview: preview, hasTextContent: preview != nil, siblingFiles: nil, folderDepth: 0,
+            commonPatterns: [], isProjectDirectory: false, hasTemporalName: false,
+            detectedIntent: detectIntent(in: name) ?? intent, author: nil, keywords: nil, whereFrom: nil
+        )
+    }
+
     /// Extract document metadata (author, keywords, where from) using Spotlight
     private static func extractDocumentMetadata(from url: URL) -> (author: String?, keywords: [String]?, whereFrom: String?) {
         var author: String? = nil
