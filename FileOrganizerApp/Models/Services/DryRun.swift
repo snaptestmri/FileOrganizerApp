@@ -6,8 +6,10 @@ struct DryRunRow: Identifiable {
         case move = "Move"
         case moveRenamed = "Move (renamed)"
         case alreadyThere = "Skip: identical copy already there"
-        case needsReview = "Needs review: low confidence"
+        case needsReview = "Needs review"
         case needsPerson = "Needs review: new name"
+        case opened = "Opened: different themes"
+        case leftInPlace = "Left in place"
         case noChange = "No change: already in place"
         case noRule = "No change: no matching rule"
 
@@ -15,6 +17,8 @@ struct DryRunRow: Identifiable {
         /// Waiting for the user, so it stays put.
         var isHeld: Bool { self == .needsReview || self == .needsPerson }
     }
+
+    enum Kind: String { case file = "File", folder = "Folder", set = "Set" }
 
     let id = UUID()
     let fileName: String
@@ -34,6 +38,15 @@ struct DryRunRow: Identifiable {
     var sourcePath: String? = nil
     /// True when the user changed the classifier's answer for this file.
     var corrected: Bool = false
+    var kind: Kind = .file
+    var fileCount = 1
+    /// Paths within the organized folder of the folder, or of each member of a set.
+    var folderPaths: [String] = []
+
+    /// "Japan Trip 2024 (14 files)" for a folder.
+    var title: String {
+        kind == .file ? fileName : "\(fileName) (\(fileCount) \(fileCount == 1 ? "file" : "files"))"
+    }
     /// Name to ask the user about: is this file about them?
     var suggestedName: String? = nil
 }
@@ -49,7 +62,20 @@ struct DryRunReport {
     /// Files held back until the user answers a question about them.
     var reviewCount: Int { rows.filter { $0.action.isHeld }.count }
 
-    static let csvHeader = "File Name,Current Location,Proposed Location,Proposed Name,Action,Category,Subfolder,Confidence,Method,Reason"
+    /// "3 folders (52 files) and 18 files", counting only what would move.
+    var moveSummary: String {
+        let moving = rows.filter { $0.action.movesFile }
+        let folders = moving.filter { $0.kind != .file }
+        let folderCount = folders.reduce(0) { $0 + max(1, $1.folderPaths.count) }
+        let inside = folders.reduce(0) { $0 + $1.fileCount }
+        let files = moving.count - folders.count
+        func counted(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+        if folderCount == 0 { return counted(files, "file") }
+        let folderText = "\(counted(folderCount, "folder")) (\(counted(inside, "file")))"
+        return files == 0 ? folderText : "\(folderText) and \(counted(files, "file"))"
+    }
+
+    static let csvHeader = "File Name,Current Location,Proposed Location,Proposed Name,Action,Category,Subfolder,Confidence,Method,Reason,Kind,File Count"
 
     func csv() -> String {
         var out = Self.csvHeader + "\n"
@@ -65,6 +91,8 @@ struct DryRunReport {
                 r.confidence.map { String(format: "%.2f", $0) } ?? "",
                 r.method ?? "",
                 r.reason ?? "",
+                r.kind.rawValue,
+                String(r.fileCount),
             ]
             out += fields.map(Self.csvEscape).joined(separator: ",") + "\n"
         }
@@ -126,6 +154,39 @@ struct DryRunPlanner {
             claimed[Self.key(url)] = source
             return (url.lastPathComponent == name ? .move : .moveRenamed, url)
         }
+    }
+
+    /// The same for a whole folder or numbered set. `hold` says why it must wait for the user.
+    /// The landing place is that of the first member.
+    mutating func decide(folder: FolderMove, targetFolder: URL, confirmed: Bool)
+        -> (action: DryRunRow.Action, destination: URL, hold: String?) {
+        let first = targetFolder.appendingPathComponent(folder.members[0].lastPathComponent)
+        if folder.members.contains(where: { FileScanning.isInside(targetFolder, $0) }) {
+            return (.needsReview, first, "It would move into itself")
+        }
+        var landings: [URL] = []
+        var copies = 0
+        var renamed = false
+        for member in folder.members {
+            let candidate = targetFolder.appendingPathComponent(member.lastPathComponent)
+            if let earlier = claimed[Self.key(candidate)] {
+                if FileScanning.sameFolderContent(member, earlier) { copies += 1; continue }
+                renamed = true
+                landings.append(FileScanning.timestamped(member, in: targetFolder))
+                continue
+            }
+            switch FileScanning.folderPlacement(of: member, in: targetFolder) {
+            case .identicalExists: copies += 1
+            case .moveTo(let url):
+                if url.lastPathComponent != member.lastPathComponent { renamed = true }
+                landings.append(url)
+            }
+        }
+        if copies == folder.members.count { return (.alreadyThere, first, nil) }
+        for (member, url) in zip(folder.members, landings) { claimed[Self.key(url)] = member }
+        let clash = folder.isSet && (renamed || copies > 0) && !confirmed
+        return (renamed ? .moveRenamed : .move, landings[0],
+                clash ? "A folder of this set already exists at the destination" : nil)
     }
 
     /// Path of `url`'s folder relative to the organised folder ("" for the top level).

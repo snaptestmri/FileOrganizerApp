@@ -47,11 +47,11 @@ final class DryRunTests: XCTestCase {
         try file("old/IMG_20220101_120000.jpg", "dup")
         let before = snapshot()
 
-        let mover = AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        let mover = AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
         let report = try await mover.planWithDryRun().report
 
         XCTAssertEqual(snapshot(), before, "a dry run must not change anything on disk")
-        XCTAssertEqual(report.rows.count, 4, "every file gets a row")
+        XCTAssertEqual(report.rows.filter { $0.kind == .file }.count, 4, "every file gets a row")
 
         let moving = try XCTUnwrap(row(report, "IMG_20240101_120000.jpg", in: "inbox"))
         XCTAssertEqual(moving.proposedLocation, "Media/Photos")
@@ -64,7 +64,7 @@ final class DryRunTests: XCTestCase {
 
     func testTopLevelFileShowsTopLevelAsCurrentLocation() async throws {
         try file("IMG_20240101_120000.jpg")
-        let report = try await AIClassifierMover(sourceFolder: root, classificationManager: manager).planWithDryRun().report
+        let report = try await AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge()).planWithDryRun().report
         let r = try XCTUnwrap(report.rows.first)
         XCTAssertEqual(r.currentLocation, "")
         XCTAssertTrue(report.csv().contains("IMG_20240101_120000.jpg,(top level),Media/Photos,"))
@@ -75,10 +75,10 @@ final class DryRunTests: XCTestCase {
         try file("b/IMG_20240101_120000.jpg", "same")       // identical → skip
         try file("c/IMG_20240101_120000.jpg", "different")  // same name, new content → renamed
 
-        let mover = AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        let mover = AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
         let (plan, report) = try await mover.planWithDryRun()
 
-        XCTAssertEqual(report.rows.map(\.action).sorted { $0.rawValue < $1.rawValue },
+        XCTAssertEqual(report.rows.filter { $0.kind == .file }.map(\.action).sorted { $0.rawValue < $1.rawValue },
                        [.move, .moveRenamed, .alreadyThere].sorted { $0.rawValue < $1.rawValue })
 
         // A real run should put every moved file exactly where the dry run said.

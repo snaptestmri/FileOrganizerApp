@@ -191,7 +191,7 @@ struct DryRunListView: View {
         case .move: return .primary
         case .moveRenamed: return .orange
         case .alreadyThere, .needsReview, .needsPerson: return .orange
-        case .noChange, .noRule: return .secondary
+        case .noChange, .noRule, .opened, .leftInPlace: return .secondary
         }
     }
 

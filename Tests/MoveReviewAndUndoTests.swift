@@ -34,7 +34,7 @@ final class MoveReviewAndUndoTests: XCTestCase {
     }
 
     private func mover() -> AIClassifierMover {
-        AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
     }
 
     // MARK: - Plan

@@ -18,7 +18,7 @@ final class CorrectionAndLabelTests: XCTestCase {
         labelsFile = root.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).jsonl")
         let manager = FileClassificationManager(llmService: FailingLLMService())
         manager.enableTelemetry = false
-        mover = AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        mover = AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
     }
 
     override func tearDownWithError() throws {

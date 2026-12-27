@@ -32,7 +32,7 @@ final class ReviewAndLearningTests: XCTestCase {
         builder.pastAnswers = past
         let manager = FileClassificationManager(llmService: llm, promptBuilder: builder)
         manager.enableTelemetry = false
-        return AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        return AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
     }
 
     private func answer(_ category: String, _ subfolder: String, _ confidence: Double) -> StubLLMService {

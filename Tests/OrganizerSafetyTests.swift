@@ -59,7 +59,7 @@ final class OrganizerSafetyTests: XCTestCase {
     }
 
     private func runAI() async throws -> FileMoveResults {
-        let m = AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        let m = AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
         let plan = try await m.planMoves(progressCallback: { _, _, _, _ in }, classificationCallback: { _, _, _ in })
         return try m.applyMoves(plan).results
     }
@@ -124,7 +124,7 @@ final class OrganizerSafetyTests: XCTestCase {
     func testFolderCreatedForAFailedMoveIsRemoved() async throws {
         let locked = root.appendingPathComponent("locked")
         try file("locked/IMG_20240101_120000.jpg")
-        let m = AIClassifierMover(sourceFolder: root, classificationManager: manager)
+        let m = AIClassifierMover(sourceFolder: root, classificationManager: manager, themeJudge: OpenAllJudge())
         let plan = try await m.planMoves(progressCallback: { _, _, _, _ in }, classificationCallback: { _, _, _ in })
         XCTAssertEqual(plan.count, 1)
 
