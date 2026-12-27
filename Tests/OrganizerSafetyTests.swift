@@ -161,12 +161,12 @@ final class OrganizerSafetyTests: XCTestCase {
         }
     }
 
-    func testLastCommaFirstNameStillDetected() {
+    func testNewLastCommaFirstNameIsSuggestedNotFiled() {
         let r = SubjectResolver(profile: UserProfile())
         let meta = FileMetadataTestFactory.make(fileName: "RICHARDSON, JON-PAUL - court order.pdf")
         let s = r.resolve(meta)
-        XCTAssertEqual(s.ownership, .other)
-        XCTAssertEqual(s.primarySubjectName, "Jon Paul Richardson")
+        XCTAssertNotEqual(s.ownership, .other)
+        XCTAssertEqual(s.suggestedName, "Jon Paul Richardson")
     }
 
     func testProjectReposAndAppBundlesAreNotPickedApart() async throws {

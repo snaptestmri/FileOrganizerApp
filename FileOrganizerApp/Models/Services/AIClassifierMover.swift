@@ -21,6 +21,9 @@ struct PlannedMove: Identifiable {
     var isCorrected: Bool { predicted != nil }
     /// A guess nobody has checked: listed in the dry run but never moved.
     var needsReview: Bool { classification.needsReview && !confirmed }
+    /// A person found in the file name who is not in Known People. Asked about separately,
+    /// because agreeing with the folder says nothing about whose file it is.
+    var suggestedName: String? { destination.subject.suggestedName }
 }
 
 /// Record of a completed apply, written next to the organised files so the run can be undone.
@@ -161,8 +164,8 @@ class AIClassifierMover {
     let sourceFolder: URL
     let baseTargetFolder: URL
     let classificationManager: FileClassificationManager
-    let profile: UserProfile
-    let knownPeople: [KnownPerson]
+    private(set) var profile: UserProfile
+    private(set) var knownPeople: [KnownPerson]
 
     init(
         sourceFolder: URL,
@@ -242,7 +245,8 @@ class AIClassifierMover {
     }
 
     /// Turn classified files into the moves a real run would make and the dry-run report.
-    /// Low-confidence files are reported as `needsReview` and left out of the moves.
+    /// Low-confidence files and files that may be about someone new are reported as held
+    /// and left out of the moves.
     /// Pure apart from reading the disk to spot identical copies; nothing is changed.
     func buildPlan(from files: [PlannedMove]) -> (plan: [PlannedMove], report: DryRunReport) {
         var planner = DryRunPlanner(sourceFolder: sourceFolder)
@@ -252,9 +256,9 @@ class AIClassifierMover {
         for item in files {
             var next = planner
             var (action, landing) = next.decide(source: item.source, targetFolder: item.targetFolder)
-            if action.movesFile && item.needsReview {
+            if item.suggestedName != nil || (action.movesFile && item.needsReview) {
                 // Not moving, so it must not reserve a name in the target folder.
-                action = .needsReview
+                action = item.suggestedName != nil ? .needsPerson : .needsReview
                 landing = item.targetFolder.appendingPathComponent(item.fileName)
             } else {
                 planner = next
@@ -272,9 +276,10 @@ class AIClassifierMover {
                 method: c.method.rawValue,
                 reason: c.reasoning,
                 sourcePath: item.source.path,
-                corrected: item.isCorrected
+                corrected: item.isCorrected,
+                suggestedName: item.suggestedName
             ))
-            if action == .noChange || action == .needsReview { continue }
+            if action == .noChange || action.isHeld { continue }
             var move = item
             move.existingCopy = action == .alreadyThere ? landing : nil
             plan.append(move)
@@ -307,6 +312,22 @@ class AIClassifierMover {
         var updated = item
         updated.confirmed = true
         return updated
+    }
+
+    /// Work out every destination again after the profile or Known People changed.
+    /// Folders, corrections and confirmations are kept; nothing is classified again.
+    func updatingPeople(
+        in files: [PlannedMove], profile newProfile: UserProfile, knownPeople newPeople: [KnownPerson]
+    ) -> [PlannedMove] {
+        profile = newProfile
+        profile.syncDerivedFields()
+        knownPeople = newPeople
+        return files.map { item in
+            var updated = entry(source: item.source, metadata: item.metadata, classification: item.classification)
+            updated.predicted = item.predicted
+            updated.confirmed = item.confirmed
+            return updated
+        }
     }
 
     private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult) -> PlannedMove {

@@ -7,10 +7,13 @@ struct DryRunRow: Identifiable {
         case moveRenamed = "Move (renamed)"
         case alreadyThere = "Skip: identical copy already there"
         case needsReview = "Needs review: low confidence"
+        case needsPerson = "Needs review: new name"
         case noChange = "No change: already in place"
         case noRule = "No change: no matching rule"
 
         var movesFile: Bool { self == .move || self == .moveRenamed }
+        /// Waiting for the user, so it stays put.
+        var isHeld: Bool { self == .needsReview || self == .needsPerson }
     }
 
     let id = UUID()
@@ -31,6 +34,8 @@ struct DryRunRow: Identifiable {
     var sourcePath: String? = nil
     /// True when the user changed the classifier's answer for this file.
     var corrected: Bool = false
+    /// Name to ask the user about: is this file about them?
+    var suggestedName: String? = nil
 }
 
 struct DryRunReport {
@@ -41,8 +46,8 @@ struct DryRunReport {
     func count(_ action: DryRunRow.Action) -> Int { rows.filter { $0.action == action }.count }
     var moveCount: Int { rows.filter { $0.action.movesFile }.count }
 
-    /// Files held back until the user checks the proposed folder.
-    var reviewCount: Int { count(.needsReview) }
+    /// Files held back until the user answers a question about them.
+    var reviewCount: Int { rows.filter { $0.action.isHeld }.count }
 
     static let csvHeader = "File Name,Current Location,Proposed Location,Proposed Name,Action,Category,Subfolder,Confidence,Method,Reason"
 

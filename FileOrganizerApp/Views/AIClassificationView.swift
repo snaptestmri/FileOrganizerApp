@@ -173,6 +173,7 @@ struct AIClassificationView: View {
                     DryRunListView(report: dryRun,
                                    onCorrect: { row, category, subfolder in correct(row, category, subfolder) },
                                    onConfirm: { row in confirm(row) },
+                                   onAnswerPerson: { name, isPerson in answerPerson(name, isPerson) },
                                    labeledPaths: labeledPaths)
                     if let labelSummary {
                         HStack(spacing: 8) {
@@ -187,7 +188,7 @@ struct AIClassificationView: View {
                         }
                     }
                     if dryRun.reviewCount > 0 {
-                        Text("\(dryRun.reviewCount) files need review. They stay where they are unless you choose \"Looks right\" or pick a folder in the Correct Folder column.")
+                        Text("\(dryRun.reviewCount) files need review. They stay where they are until you answer in the Correct Folder column.")
                             .font(.caption)
                             .foregroundColor(.orange)
                     } else if filesToMove == 0 {
@@ -606,7 +607,7 @@ struct AIClassificationView: View {
                     self.awaitingConfirmation = true
                     self.addActivity("Dry run ready: \(report.moveCount) of \(report.rows.count) files would move. Review, export, or confirm.", type: .success)
                     if report.reviewCount > 0 {
-                        self.addActivity("\(report.reviewCount) files need review: the classifier was not sure, so they stay put until you check them.", type: .warning)
+                        self.addActivity("\(report.reviewCount) files need review: the folder or the person is not certain, so they stay put until you check them.", type: .warning)
                     }
                 }
             } catch is CancellationError {
@@ -704,6 +705,21 @@ struct AIClassificationView: View {
         classifiedFiles[index] = item
         rebuildPlan()
         saveLabel(for: item, category: item.classification.category, subfolder: item.classification.subfolder)
+    }
+
+    /// Save the answer about a new name and apply it to every file in this dry run.
+    private func answerPerson(_ name: String, _ isPerson: Bool) {
+        guard let mover = activeMover else { return }
+        if isPerson {
+            profileStore.addKnownPerson(displayName: name, matchTokens: name)
+            addActivity("Added \(name) to Known People", type: .success)
+        } else {
+            profileStore.ruleOutPerson(name)
+            addActivity("Won't ask about \(name) again", type: .info)
+        }
+        classifiedFiles = mover.updatingPeople(in: classifiedFiles, profile: profileStore.profile,
+                                               knownPeople: profileStore.knownPeople)
+        rebuildPlan()
     }
 
     private func rebuildPlan() {

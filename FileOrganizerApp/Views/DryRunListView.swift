@@ -9,6 +9,8 @@ struct DryRunListView: View {
     var onCorrect: ((DryRunRow, String, String) -> Void)? = nil
     /// When set, the menu also offers "Looks right" to confirm the classifier's answer.
     var onConfirm: ((DryRunRow) -> Void)? = nil
+    /// When set, a row with an unknown name asks about it. Called with the name and the user's answer.
+    var onAnswerPerson: ((String, Bool) -> Void)? = nil
     /// Source paths the user has already labelled (corrected or confirmed).
     var labeledPaths: Set<String> = []
     @State private var filter: Filter = .changes
@@ -25,8 +27,8 @@ struct DryRunListView: View {
     private var visibleRows: [DryRunRow] {
         switch filter {
         case .changes: return report.rows.filter { $0.action.movesFile }
-        case .review: return report.rows.filter { $0.action == .needsReview }
-        case .unchanged: return report.rows.filter { !$0.action.movesFile && $0.action != .needsReview }
+        case .review: return report.rows.filter { $0.action.isHeld }
+        case .unchanged: return report.rows.filter { !$0.action.movesFile && !$0.action.isHeld }
         case .all: return report.rows
         }
     }
@@ -125,6 +127,13 @@ struct DryRunListView: View {
     private func correctionMenu(for row: DryRunRow) -> some View {
         let labeled = row.sourcePath.map(labeledPaths.contains) ?? false
         Menu {
+            if let onAnswerPerson, let name = row.suggestedName {
+                Section("Is this about \(name)?") {
+                    Button("Yes, file under \(name)") { onAnswerPerson(name, true) }
+                    Button("No, not another person") { onAnswerPerson(name, false) }
+                }
+                Divider()
+            }
             if let onConfirm, row.method != ClassificationMethod.user.rawValue {
                 Button("Looks right") { onConfirm(row) }
                 Divider()
@@ -145,8 +154,8 @@ struct DryRunListView: View {
                 }
             }
         } label: {
-            Text(row.corrected ? "Corrected" : (labeled ? "Confirmed" : "Check…"))
-                .foregroundColor(row.corrected ? .orange : (labeled ? .green : .accentColor))
+            Text(row.suggestedName != nil ? "Answer…" : row.corrected ? "Corrected" : (labeled ? "Confirmed" : "Check…"))
+                .foregroundColor(row.suggestedName != nil ? .accentColor : row.corrected ? .orange : (labeled ? .green : .accentColor))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -172,7 +181,7 @@ struct DryRunListView: View {
 
     /// Confidence, then why the file was given this folder.
     private func reason(_ row: DryRunRow) -> String {
-        [row.confidence.map { "\(Int(($0 * 100).rounded()))%" }, row.reason]
+        [row.suggestedName.map { "Is this about \($0)?" }, row.confidence.map { "\(Int(($0 * 100).rounded()))%" }, row.reason]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
@@ -181,7 +190,7 @@ struct DryRunListView: View {
         switch action {
         case .move: return .primary
         case .moveRenamed: return .orange
-        case .alreadyThere, .needsReview: return .orange
+        case .alreadyThere, .needsReview, .needsPerson: return .orange
         case .noChange, .noRule: return .secondary
         }
     }

@@ -114,7 +114,10 @@ final class SubjectLocationTests: XCTestCase {
         let p = profile()
         let meta = metadata(fileName: "(Neelmani_Singh_Estate_2022)_Tax_Relief.zip")
         let subject = SubjectResolver(profile: p).resolve(meta)
-        XCTAssertEqual(subject.ownership, .other)
-        XCTAssertTrue(subject.primarySubjectName?.contains("Neelmani") ?? false)
+        XCTAssertNotEqual(subject.ownership, .other, "a new name gets no folder until confirmed")
+        XCTAssertEqual(subject.suggestedName, "Neelmani Singh")
+
+        let known = [KnownPerson(displayName: "Neelmani Singh", matchTokens: [])]
+        XCTAssertEqual(SubjectResolver(profile: p, knownPeople: known).resolve(meta).subjectSlug, "Neelmani Singh")
     }
 }
