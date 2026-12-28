@@ -2,7 +2,7 @@
 
 How the organizers decide whether to move a folder whole or open it and sort what is inside.
 
-**Status:** Approved 2026-12-26. Not implemented.
+**Status:** Approved 2026-12-26. Phases 1 and 2 implemented; phases 3 and 4 are not.
 
 ---
 

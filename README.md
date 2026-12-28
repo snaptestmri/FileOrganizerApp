@@ -114,6 +114,7 @@ All project documentation is indexed here. Start with the section that matches y
 | [Classification Evaluation Design](FileOrganizerApp/Docs/Architecture/CLASSIFICATION_EVALUATION_DESIGN.md) | Evaluation harness design (phases 0–3) |
 | [Subject & Location Filing](FileOrganizerApp/Docs/Architecture/SUBJECT_AND_LOCATION_FILING_DESIGN.md) | Subject/location-based filing design |
 | [Subfolder Analysis](FileOrganizerApp/Docs/Architecture/SUBFOLDER_ANALYSIS.md) | Subfolder taxonomy analysis |
+| [Keeping Folders Together](FileOrganizerApp/Docs/Architecture/FOLDER_BUNDLE_DESIGN.md) | When folders move whole and when they are opened |
 
 ### Testing & evaluation
 

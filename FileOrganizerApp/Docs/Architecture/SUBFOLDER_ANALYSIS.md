@@ -1,5 +1,7 @@
 # Subfolder Handling Analysis
 
+> **Superseded for the AI organizer.** It now keeps folders whole until their contents have different themes; see [FOLDER_BUNDLE_DESIGN.md](FOLDER_BUNDLE_DESIGN.md). The keyword organizer still works as described here.
+
 ## ✅ **FIXED: File Organization Now Handles Subfolders Recursively**
 
 Both `FileMover` and `AIClassifierMover` now process files **recursively** from all subfolders.
