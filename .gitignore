@@ -2,6 +2,7 @@
 .build/
 .swiftpm/
 *.xcodeproj
+*.app/
 xcuserdata/
 DerivedData/
 
@@ -13,5 +14,5 @@ DerivedData/
 
 # Allure reporting
 node_modules/
-allure-report/
+allure-report*/
 TestResults/
