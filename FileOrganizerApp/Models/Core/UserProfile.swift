@@ -124,6 +124,15 @@ struct LocationResolution: Codable, Equatable {
     let confidence: Double
     let method: LocationMethod
     let signals: [String]
+
+    /// The region folder rests only on the document's text, which can name a place for many reasons:
+    /// a payment address, an employer. The user has to say whether it counts.
+    var needsCheck: Bool { pathRegionSegment != nil && method == .preview }
+
+    var withoutRegionFolder: LocationResolution {
+        LocationResolution(detectedRegionSlug: detectedRegionSlug, pathRegionSegment: nil,
+                           confidence: confidence, method: method, signals: signals + ["region-not-used"])
+    }
 }
 
 // MARK: - Organize destination

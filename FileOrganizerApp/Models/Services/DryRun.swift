@@ -8,13 +8,14 @@ struct DryRunRow: Identifiable {
         case alreadyThere = "Skip: identical copy already there"
         case needsReview = "Needs review"
         case needsPerson = "Needs review: new name"
+        case needsRegion = "Needs review: region"
         case opened = "Opened: different themes"
         case leftInPlace = "Left in place"
         case noChange = "No change: already in place"
 
         var movesFile: Bool { self == .move || self == .moveRenamed }
         /// Waiting for the user, so it stays put.
-        var isHeld: Bool { self == .needsReview || self == .needsPerson }
+        var isHeld: Bool { self == .needsReview || self == .needsPerson || self == .needsRegion }
     }
 
     enum Kind: String { case file = "File", folder = "Folder", set = "Set" }
@@ -48,6 +49,8 @@ struct DryRunRow: Identifiable {
     }
     /// Name to ask the user about: is this file about them?
     var suggestedName: String? = nil
+    /// Region found only in the text. Asked about: is this a document from there?
+    var suggestedRegion: String? = nil
 }
 
 struct DryRunReport {
@@ -139,14 +142,9 @@ struct DryRunPlanner {
         let candidate = targetFolder.appendingPathComponent(name)
         let key = Self.key(candidate)
 
-        if let earlier = claimed[key] {
-            if FileScanning.sameContent(source, earlier) { return (.alreadyThere, candidate) }
-            let renamed = Self.renamed(name, in: targetFolder)
-            claimed[Self.key(renamed)] = source
-            return (.moveRenamed, renamed)
-        }
+        if let earlier = claimed[key], FileScanning.sameContent(source, earlier) { return (.alreadyThere, candidate) }
 
-        switch FileScanning.placement(of: source, in: targetFolder) {
+        switch FileScanning.placement(of: source, in: targetFolder, isClaimed: { claimed[Self.key($0)] != nil }) {
         case .identicalExists(let existing):
             return (.alreadyThere, existing)
         case .moveTo(let url):
@@ -168,21 +166,16 @@ struct DryRunPlanner {
         var renamed = false
         for member in folder.members {
             let candidate = targetFolder.appendingPathComponent(member.lastPathComponent)
-            if let earlier = claimed[Self.key(candidate)] {
-                if FileScanning.sameFolderContent(member, earlier) { copies += 1; continue }
-                renamed = true
-                landings.append(FileScanning.timestamped(member, in: targetFolder))
-                continue
-            }
-            switch FileScanning.folderPlacement(of: member, in: targetFolder) {
+            if let earlier = claimed[Self.key(candidate)], FileScanning.sameFolderContent(member, earlier) { copies += 1; continue }
+            switch FileScanning.folderPlacement(of: member, in: targetFolder, isClaimed: { claimed[Self.key($0)] != nil }) {
             case .identicalExists: copies += 1
             case .moveTo(let url):
                 if url.lastPathComponent != member.lastPathComponent { renamed = true }
+                claimed[Self.key(url)] = member
                 landings.append(url)
             }
         }
         if copies == folder.members.count { return (.alreadyThere, first, nil) }
-        for (member, url) in zip(folder.members, landings) { claimed[Self.key(url)] = member }
         let clash = folder.isSet && (renamed || copies > 0) && !confirmed
         return (renamed ? .moveRenamed : .move, landings[0],
                 clash ? "A folder of this set already exists at the destination" : nil)
@@ -198,14 +191,5 @@ struct DryRunPlanner {
 
     private static func key(_ url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path
-    }
-
-    private static func renamed(_ name: String, in folder: URL) -> URL {
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        let stamp = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
-        return folder.appendingPathComponent(ext.isEmpty ? "\(base)_\(stamp)" : "\(base)_\(stamp).\(ext)")
     }
 }

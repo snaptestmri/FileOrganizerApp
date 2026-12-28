@@ -1,6 +1,6 @@
 # Classification Evaluation
 
-Shared harness for running files through a classifier and comparing classifiers. Tuning sweeps and labeled accuracy are planned.
+Shared harness for running files through a classifier and comparing classifiers. It can also score a classifier against labelled files. Tuning sweeps are planned.
 
 > **Fallback here means plain rules** (`FallbackClassifier`). It is a baseline for these tools only. The app itself has no rule-based service: when the AI cannot place a file, it is held for review. Evaluation reads files and never moves them.
 
@@ -117,9 +117,39 @@ OpenAI key: `OPENAI_API_KEY` env var or `openai_api_key` in app UserDefaults.
 
 Output: console report (`printReport`) and `exportCSV()` with columns per backend plus `allAgree`.
 
+## Accuracy
+
+`Tests/LabelledFiles.swift` holds 51 invented files, each with the folder a person would choose. `AccuracyTests` classifies them as the app does and compares.
+
+```bash
+swift test --filter AccuracyTests.testLiveOllamaAccuracy
+```
+
+It takes about a minute, and is skipped when Ollama or its model is missing. To score another local model, set `EVAL_MODEL` (the default model must still be installed). For a cloud service, call `harness.evaluate(labelled:config:llmService:)` with that service.
+
+| Figure | Meaning |
+| --- | --- |
+| Right folder | Same category and subfolder |
+| Right category | Same category |
+| Wrong and would be moved without review | The mistakes the user may not notice. Keep this low first |
+| Held for review | Waits for the user, right or wrong |
+
+**Baseline, 27 December 2026, `qwen2.5:7b`:**
+
+| Prompt | Right folder | Right category | Wrong and moved | Held |
+| --- | --- | --- | --- | --- |
+| Before the privacy changes, run 1 | 40 (78%) | 45 (88%) | 4 | 8 |
+| Before the privacy changes, run 2 | 39 (76%) | 45 (88%) | 5 | 8 |
+| After the privacy changes, run 1 | 39 (76%) | 46 (90%) | 5 | 8 |
+| After the privacy changes, run 2 | 39 (76%) | 45 (88%) | 6 | 7 |
+
+The same prompt varies by a file or so between runs, so one file more or less means nothing. The test fails below 70%. The set covers single files without a profile, known people or earlier answers. It is small and invented, so your own files may score differently.
+
+When you add files, follow the rules at the top of `LabelledFiles.swift`.
+
 ## Next phases
 
 1. ~~**Compare**~~ — `ClassifierComparisonTests`
 2. **Tuning** — multi-config runs + optional `ABTestingService` wiring
-3. **Accuracy** — `labels.json` fixtures + strict/category accuracy scores
+3. ~~**Accuracy**~~ — `AccuracyTests`
 

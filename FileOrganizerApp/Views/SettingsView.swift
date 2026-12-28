@@ -21,6 +21,10 @@ struct SettingsView: View {
     @State private var newPersonName: String = ""
     @State private var newPersonTokens: String = ""
     @State private var profileSavedMessage: String?
+    @State private var savedAnswerCount = 0
+    @State private var confirmsClearingAnswers = false
+    /// Nil until the first check is done.
+    @State private var ollamaStatus: OllamaStatus?
 
     var body: some View {
         ScrollView {
@@ -44,6 +48,10 @@ struct SettingsView: View {
                 ollamaSection
                 
                 Divider()
+
+                savedAnswersSection
+
+                Divider()
                 
                 infoSection
             }
@@ -55,7 +63,12 @@ struct SettingsView: View {
         .onAppear {
             loadAPIKeys()
             loadProfileFields()
+            savedAnswerCount = LabelStore.shared.labels().count
             AppActivation.activate()
+        }
+        .task { ollamaStatus = await OllamaStatus.check() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { ollamaStatus = await OllamaStatus.check() }
         }
         .onTapGesture {
             AppActivation.activate()
@@ -223,7 +236,7 @@ struct SettingsView: View {
             icon: "brain",
             iconColor: .green,
             title: "OpenAI (ChatGPT)",
-            subtitle: "GPT-4, GPT-3.5 Turbo models",
+            subtitle: "Uses \(OpenAILLMService.defaultModel)",
             trailing: {
                 statusBadge(isConfigured: hasExistingOpenAIKey, isTesting: openAITesting, testResult: openAITestResult)
             }
@@ -299,6 +312,13 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
 
+            if case .modelMissing? = ollamaStatus, let problem = ollamaStatus?.problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .textSelection(.enabled)
+            }
+
             Link("Install Ollama", destination: URL(string: "https://ollama.ai")!)
                 .font(.caption)
         }
@@ -306,7 +326,9 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var ollamaStatusBadge: some View {
-        if checkOllamaAvailable() {
+        if ollamaStatus == nil {
+            Text("Checking…").font(.caption).foregroundColor(.secondary)
+        } else if ollamaStatus == .ready {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundColor(.green)
@@ -318,13 +340,46 @@ struct SettingsView: View {
             HStack(spacing: 4) {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundColor(.orange)
-                Text("Not Running")
+                Text(ollamaStatus == .notRunning ? "Not Running" : "Model Missing")
                     .font(.caption)
                     .foregroundColor(.orange)
             }
         }
     }
     
+    // MARK: - Saved Answers Section
+
+    private var savedAnswersSection: some View {
+        SettingsSection(
+            icon: "checkmark.bubble",
+            iconColor: .green,
+            title: "Saved Answers",
+            subtitle: "What you corrected or confirmed in a dry run"
+        ) {
+            Text("\(savedAnswerCount) saved. Each holds the file's name, its folder and your answer, not its text. They stay on this Mac.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            Button("Clear Saved Answers…", role: .destructive) { confirmsClearingAnswers = true }
+                .disabled(savedAnswerCount == 0)
+                .confirmationDialog("Clear all saved answers?", isPresented: $confirmsClearingAnswers) {
+                    Button("Clear \(savedAnswerCount) Answers", role: .destructive, action: clearSavedAnswers)
+                } message: {
+                    Text("The app will no longer remember where you said these files go. No file is moved. This cannot be undone.")
+                }
+        }
+    }
+
+    private func clearSavedAnswers() {
+        do {
+            try LabelStore.shared.clear()
+        } catch {
+            errorMessage = "Could not clear the saved answers: \(error.localizedDescription)"
+            showError = true
+        }
+        savedAnswerCount = LabelStore.shared.labels().count
+    }
+
     // MARK: - Info Section
     
     private var infoSection: some View {
@@ -349,7 +404,7 @@ struct SettingsView: View {
             InfoRow(
                 icon: "eye.slash",
                 title: "Privacy",
-                description: "Ollama keeps all data local. Cloud services send file metadata to their servers."
+                description: "With Ollama nothing leaves this Mac. OpenAI and Anthropic receive, for each file they classify: its name, type, size and date, its folder's name, up to 5 neighbouring file names, its keywords, the site it was downloaded from, up to 500 characters of its text, and your name, aliases and region. A known person is named only when the file mentions them."
             )
         }
     }
@@ -568,8 +623,9 @@ struct SettingsView: View {
         
         Task {
             do {
-                let service = OpenAILLMService(apiKey: keyToTest, model: "gpt-3.5-turbo", maxTokens: 10)
-                _ = try await service.generateCompletion(prompt: "test")
+                // Same model as for filing, so success means filing works too.
+                let service = OpenAILLMService(apiKey: keyToTest)
+                _ = try await service.generateCompletion(prompt: "Reply with OK.")
                 await MainActor.run {
                     openAITesting = false
                     openAITestResult = "Success: API key is valid"
@@ -621,25 +677,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-    
-    private func checkOllamaAvailable() -> Bool {
-        let url = URL(string: "http://localhost:11434/api/tags")!
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 1.0
-        
-        var isAvailable = false
-        let semaphore = DispatchSemaphore(value: 0)
-        
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            if let httpResponse = response as? HTTPURLResponse {
-                isAvailable = httpResponse.statusCode == 200
-            }
-            semaphore.signal()
-        }.resume()
-        
-        _ = semaphore.wait(timeout: .now() + 1.5)
-        return isAvailable
     }
     
     private func showError(message: String) {

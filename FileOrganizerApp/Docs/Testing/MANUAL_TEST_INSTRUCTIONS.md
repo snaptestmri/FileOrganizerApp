@@ -50,6 +50,9 @@ Run the dry run again. The file you changed gets your answer, and your folder ch
 
 1. Put the same file in two subfolders of the copy.
 2. Open **Duplicate Checker**, add the copy, and scan. Both files are in one group.
+3. Press **Show in Finder** on one of them. Finder selects that file.
+4. Press **Move to Trash** on one of them. It is in the Trash, the other is still in its folder, and the group is gone from the list.
+5. Put the file back from the Trash and scan again. Edit one copy in another app, then press **Move to Trash** on it. The app says it changed and keeps it.
 
 ## Check answers from the terminal
 

@@ -4,6 +4,8 @@ import AppKit
 struct AIClassificationView: View {
     let folderPath: String
     @Environment(\.dismiss) private var dismiss
+    /// Also ask about files that are already in a Category/Subfolder folder.
+    @State private var rechecksFiledFiles = false
     @State private var classificationManager: FileClassificationManager?
     @State private var selectedServiceType: ServiceType = .ollama
     @State private var isRunning = false
@@ -37,8 +39,14 @@ struct AIClassificationView: View {
     @State private var undoSummary: String?
     /// Log left by a run that stopped partway (for example, the app quit while moving files).
     @State private var interruptedLogURL: URL?
+    /// Latest finished run in this folder that can still be undone, from this window or an earlier one.
+    @State private var earlierLogURL: URL?
     @State private var runTask: Task<Void, Never>?
     @State private var isApplying = false
+    /// Nil until the first check is done.
+    @State private var ollamaStatus: OllamaStatus?
+    @State private var userChoseService = false
+    @State private var isCheckingService = false
 
     var body: some View {
         VStack(spacing: 20) {
@@ -64,6 +72,7 @@ struct AIClassificationView: View {
                 .font(.title2)
                 .foregroundColor(.secondary)
                 .buttonStyle(PlainButtonStyle())
+                .disabled(isApplying)   // the result and its undo button come in a moment
             }
             .padding(.top, 20)
             
@@ -76,22 +85,20 @@ struct AIClassificationView: View {
                     VStack(spacing: 8) {
                         ServiceOption(
                             title: "Ollama (Local AI)",
-                            description: "Works offline, private, free. Requires Ollama installed.",
+                            description: ollamaStatus?.problem ?? "Works offline, private, free. Requires Ollama installed.",
                             isSelected: selectedServiceType == .ollama,
-                            isAvailable: checkOllamaAvailable()
+                            isAvailable: ollamaStatus == nil || ollamaStatus == .ready
                         ) {
-                            selectedServiceType = .ollama
-                            updateClassificationManager()
+                            select(.ollama)
                         }
                         
                         ServiceOption(
                             title: "OpenAI (ChatGPT)",
-                            description: "Requires internet and API key. GPT-4/GPT-3.5 models.",
+                            description: "Requires internet and API key. Uses \(OpenAILLMService.defaultModel).",
                             isSelected: selectedServiceType == .openai,
                             isAvailable: checkOpenAIAvailable()
                         ) {
-                            selectedServiceType = .openai
-                            updateClassificationManager()
+                            select(.openai)
                         }
                         
                         ServiceOption(
@@ -100,14 +107,18 @@ struct AIClassificationView: View {
                             isSelected: selectedServiceType == .anthropic,
                             isAvailable: checkAnthropicAvailable()
                         ) {
-                            selectedServiceType = .anthropic
-                            updateClassificationManager()
+                            select(.anthropic)
                         }
                     }
                 }
 
             }
             
+            if !isRunning && !showResults && !awaitingConfirmation {
+                Toggle("Check files that are already filed again", isOn: $rechecksFiledFiles)
+                    .help("Normally files inside a folder such as Finance/Taxes stay there and are not sent to the AI.")
+            }
+
             // Progress Section
             if isRunning {
                 VStack(spacing: 16) {
@@ -165,6 +176,7 @@ struct AIClassificationView: View {
                                    onConfirm: { row in confirm(row) },
                                    onChooseFolder: chooseFolder,
                                    onAnswerPerson: { name, isPerson in answerPerson(name, isPerson) },
+                                   onAnswerRegion: { row, isRight in answerRegion(row, isRight) },
                                    labeledPaths: labeledPaths)
                         .disabled(isRunning)
                     if let labelSummary {
@@ -204,6 +216,17 @@ struct AIClassificationView: View {
                 }
                 .padding()
                 .background(Color.orange.opacity(0.1))
+                .cornerRadius(12)
+            } else if !isRunning && !awaitingConfirmation && !showResults, let earlierLogURL {
+                HStack {
+                    Text("The last run in this folder can still be undone.")
+                        .font(.caption)
+                    Spacer()
+                    Button("Undo Last Run") { undo(logAt: earlierLogURL) }
+                        .buttonStyle(.bordered)
+                }
+                .padding()
+                .background(Color.secondary.opacity(0.1))
                 .cornerRadius(12)
             }
 
@@ -316,10 +339,10 @@ struct AIClassificationView: View {
             HStack(spacing: 16) {
                 if !isRunning && !showResults && !awaitingConfirmation {
                     Button("Dry Run") {
-                        startClassification()
+                        checkServiceAndStart()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(classificationManager == nil)
+                    .disabled(classificationManager == nil || isCheckingService)
                 }
 
                 if awaitingConfirmation && !isRunning {
@@ -376,17 +399,19 @@ struct AIClassificationView: View {
             }
         }
         .onAppear {
-            // Initialize with best available service
-            if checkOllamaAvailable() {
-                selectedServiceType = .ollama
-            } else if checkOpenAIAvailable() {
-                selectedServiceType = .openai
-            } else if checkAnthropicAvailable() {
-                selectedServiceType = .anthropic
-            }
             updateClassificationManager()
-            refreshInterruptedLog()
+            refreshUndoableLogs()
         }
+        .task { await chooseService() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The user may just have started Ollama or installed the model.
+            Task { await refreshOllamaStatus() }
+        }
+        .onDisappear {
+            // Closing stops the requests, which may cost money. A move under way is finished, so its log is complete.
+            if !isApplying { runTask?.cancel() }
+        }
+        .interactiveDismissDisabled(isApplying)
     }
     
     enum ServiceType {
@@ -399,7 +424,7 @@ struct AIClassificationView: View {
     private func serviceProblem() -> String? {
         switch selectedServiceType {
         case .ollama:
-            return checkOllamaAvailable() ? nil : "Ollama is not running. Start it, or add an OpenAI or Anthropic API key in Settings."
+            return ollamaStatus?.problem
         case .openai:
             return checkOpenAIAvailable() ? nil : "Add an OpenAI API key in Settings first."
         case .anthropic:
@@ -407,26 +432,28 @@ struct AIClassificationView: View {
         }
     }
 
-    private func checkOllamaAvailable() -> Bool {
-        // Quick check if Ollama is available
-        let url = URL(string: "http://localhost:11434/api/tags")!
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 1.0
-        
-        var isAvailable = false
-        let semaphore = DispatchSemaphore(value: 0)
-        
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            if let httpResponse = response as? HTTPURLResponse {
-                isAvailable = httpResponse.statusCode == 200
-            }
-            semaphore.signal()
-        }.resume()
-        
-        _ = semaphore.wait(timeout: .now() + 1.5)
-        return isAvailable
+    private func refreshOllamaStatus() async {
+        ollamaStatus = await OllamaStatus.check()
     }
-    
+
+    /// Select the best available service when the window opens, unless the user was faster.
+    private func chooseService() async {
+        await refreshOllamaStatus()
+        guard !userChoseService, !isRunning, ollamaStatus != .ready else { return }
+        if checkOpenAIAvailable() {
+            selectedServiceType = .openai
+        } else if checkAnthropicAvailable() {
+            selectedServiceType = .anthropic
+        }
+        updateClassificationManager()
+    }
+
+    private func select(_ service: ServiceType) {
+        userChoseService = true
+        selectedServiceType = service
+        updateClassificationManager()
+    }
+
     private func checkOpenAIAvailable() -> Bool {
         // Check if OpenAI API key is configured
         return UserDefaults.standard.string(forKey: "openai_api_key")?.isEmpty == false
@@ -530,6 +557,16 @@ struct AIClassificationView: View {
         classificationManager?.useFallbackOnFailure = false
     }
     
+    private func checkServiceAndStart() {
+        isCheckingService = true
+        runTask = Task {
+            if selectedServiceType == .ollama { await refreshOllamaStatus() }
+            isCheckingService = false
+            guard !Task.isCancelled else { return }   // closed in the meantime
+            startClassification()
+        }
+    }
+
     private func startClassification() {
         updateClassificationManager()   // picks up labels saved since the last run
         guard let manager = classificationManager else {
@@ -578,6 +615,7 @@ struct AIClassificationView: View {
             knownPeople: profileStore.knownPeople,
             folderDecisions: .shared
         )
+        mover.rechecksFiledFiles = rechecksFiledFiles
         activeMover = mover
 
         runTask = Task {
@@ -611,7 +649,7 @@ struct AIClassificationView: View {
                     self.awaitingConfirmation = true
                     self.addActivity("Dry run ready: \(report.moveSummary) would move. Review, export, or confirm.", type: .success)
                     if report.reviewCount > 0 {
-                        self.addActivity("\(report.reviewCount) items need review: the folder or the person is not certain, so they stay put until you check them.", type: .warning)
+                        self.addActivity("\(report.reviewCount) items need review: the folder, person or region is not certain, so they stay put until you check them.", type: .warning)
                     }
                 }
             } catch is CancellationError {
@@ -774,6 +812,13 @@ struct AIClassificationView: View {
         rebuildPlan()
     }
 
+    private func answerRegion(_ row: DryRunRow, _ isRight: Bool) {
+        guard let mover = activeMover,
+              let index = classifiedFiles.firstIndex(where: { $0.source.path == row.sourcePath }) else { return }
+        classifiedFiles[index] = mover.answeringRegion(classifiedFiles[index], isRight: isRight)
+        rebuildPlan()
+    }
+
     private func rebuildPlan() {
         guard let mover = activeMover else { return }
         let (plan, report) = mover.buildPlan(from: classifiedFiles)
@@ -787,7 +832,7 @@ struct AIClassificationView: View {
             try LabelStore.shared.record(label)
             labeledPaths.insert(item.source.path)
             let (right, total) = LabelStore.shared.accuracy()
-            labelSummary = "\(total) labels saved on this Mac. The classifier was right on \(right) of them."
+            labelSummary = "Answer saved on this Mac. The classifier was right on \(right) of the \(total) files you checked."
         } catch {
             showError(message: "Could not save label: \(error.localizedDescription)")
         }
@@ -800,8 +845,10 @@ struct AIClassificationView: View {
         addActivity("Cancelled. \(count) planned moves discarded; no files were moved.", type: .warning)
     }
 
-    private func refreshInterruptedLog() {
-        interruptedLogURL = MoveLog.interrupted(in: URL(fileURLWithPath: folderPath))
+    private func refreshUndoableLogs() {
+        let folder = URL(fileURLWithPath: folderPath)
+        interruptedLogURL = MoveLog.interrupted(in: folder)
+        earlierLogURL = MoveLog.latest(in: folder)
     }
 
     /// "name → folder (85%, llm): why". The same reason is in the dry-run table and its CSV.
@@ -815,8 +862,8 @@ struct AIClassificationView: View {
     private func undoLastRun() {
         guard let logURL = lastLogURL else { return }
         undo(logAt: logURL)
-        // Anything left over stays in the log, so the button remains for a retry.
-        lastLogURL = FileManager.default.fileExists(atPath: logURL.path) ? logURL : nil
+        // The button remains for a retry while something can still be put back.
+        lastLogURL = MoveLog.canUndo(logURL) ? logURL : nil
     }
 
     private func undo(logAt logURL: URL) {
@@ -828,7 +875,7 @@ struct AIClassificationView: View {
             if undo.errors > 0 { parts.append("\(undo.errors) could not be moved back.") }
             undoSummary = parts.joined(separator: " ")
             addActivity(undoSummary ?? "", type: undo.errors > 0 ? .warning : .success)
-            refreshInterruptedLog()
+            refreshUndoableLogs()
         } catch {
             showError(message: "Undo failed: \(error.localizedDescription)")
         }

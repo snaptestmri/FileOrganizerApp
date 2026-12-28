@@ -24,6 +24,6 @@ Where things stand, updated 2026-12-27.
 
 ## Next
 
-1. Labeled files, to measure accuracy instead of confidence
+1. ~~Labeled files, to measure accuracy instead of confidence~~ Done: see [EVALUATION.md](../Testing/EVALUATION.md#accuracy)
 2. A sweep over models and settings
 3. An AI test for whether a folder has one theme, measured on example folders ([design](../Architecture/FOLDER_BUNDLE_DESIGN.md#measuring-quality))

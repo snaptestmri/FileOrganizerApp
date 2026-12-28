@@ -27,8 +27,8 @@ struct PastAnswers {
     func answer(for metadata: FileMetadata) -> ClassificationLabel? {
         labels.last { label in
             guard label.fileName == metadata.fileName,
-                  label.contentPreview == metadata.contentPreview else { return false }
-            if let text = label.contentPreview, !text.isEmpty { return true }
+                  label.isAbout(text: metadata.contentPreview) else { return false }
+            if label.textFingerprint != nil { return true }
             return metadata.parentFolder == label.parentFolder
                 || metadata.parentFolder == label.correctSubfolder
         }

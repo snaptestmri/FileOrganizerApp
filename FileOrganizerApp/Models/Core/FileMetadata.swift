@@ -279,8 +279,8 @@ struct FileMetadata: Codable {
     /// Infers life-domain intent from arbitrary text (filename, content preview, etc.).
     /// Set `treatAsFilename` when `text` is a basename so temporal-prefix rules apply.
     static func detectIntent(in text: String, parentFolder: String? = nil, treatAsFilename: Bool = false) -> String? {
-        let name = text.lowercased()
-        let folder = parentFolder?.lowercased() ?? ""
+        let name = text
+        let folder = parentFolder ?? ""
 
         // --- Career (job prep before resume — guides are not CVs) ---
         if ClassificationConstants.matchesJobPrepFilename(text) { return "job_prep" }
@@ -311,7 +311,7 @@ struct FileMetadata: Codable {
         if matchesAny(name, ["grievance", "court", "case#", "legal notice", "subpoena", "deposition"]) { return "court_case" }
         if matchesAny(name, ["affidavit", "declaration", "evidence of funds"]) { return "evidence" }
         if matchesAny(name, ["non-disclosure", "rental agreement"]) { return "contract" }
-        if matchesAnyWord(name, ["nda", "agreement", "contract", "lease"]) { return "contract" }
+        if matchesAny(name, ["nda", "agreement", "contract", "lease"]) { return "contract" }
 
         // --- Personal / Health ---
         if matchesAny(name, ["health", "medical", "doctor", "appointment", "lab result", "diagnosis", "rx", "prescription", "healthsummary", "peryourhealth", "medications", "1095-b", "form 1095"]) { return "health" }
@@ -339,8 +339,8 @@ struct FileMetadata: Codable {
         if matchesAny(name, ["transcript", "scholarship", "admission", "acceptance", "degree", "gpa", "university"]) { return "university" }
         if matchesAny(name, [
             "course", "lecture", "slides", "syllabus", "pm school", "productschool",
-            "cohort", "prompt engineering", "prd template", "lab_"
-        ]) { return "course" }
+            "cohort", "prompt engineering", "prd template"
+        ]) || name.range(of: #"(?<![A-Za-z])lab_"#, options: [.regularExpression, .caseInsensitive]) != nil { return "course" }
         if matchesAny(name, ["textbook", "ebook", "e-book", "reading list"]) { return "book" }
         if matchesAny(name, ["class notes", "lecture notes", "study notes", "study guide"]) { return "notes" }
 
@@ -364,24 +364,13 @@ struct FileMetadata: Codable {
         return nil
     }
 
-    private static func detectIntent(from fileName: String, parentFolder: String) -> String? {
+    static func detectIntent(from fileName: String, parentFolder: String) -> String? {
         detectIntent(in: fileName, parentFolder: parentFolder, treatAsFilename: true)
     }
 
-    /// Convenience: returns true if the target string contains any of the given keywords.
+    /// Whole words only: "ead" is a work permit, not part of "README".
     private static func matchesAny(_ target: String, _ keywords: [String]) -> Bool {
-        keywords.contains { target.contains($0) }
-    }
-
-    /// Word-boundary match — avoids false positives (e.g. "prototypes" vs "contract").
-    private static func matchesAnyWord(_ target: String, _ keywords: [String]) -> Bool {
-        for keyword in keywords {
-            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: keyword))\\b"
-            if target.range(of: pattern, options: .regularExpression) != nil {
-                return true
-            }
-        }
-        return false
+        PhraseMatch.containsAny(keywords, in: target)
     }
 
     // MARK: - Filename Pattern Detection
@@ -607,7 +596,16 @@ struct FileMetadata: Codable {
         return jsonString
     }
     
-    /// Create a human-readable description for LLM prompt
+    /// The web site a file was downloaded from, such as "irs.gov". The full address can hold
+    /// private tokens and account numbers, and a mail attachment has the sender here instead.
+    var downloadSite: String? {
+        guard let whereFrom, let parts = URLComponents(string: whereFrom),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? ""), let host = parts.host, !host.isEmpty else { return nil }
+        return host
+    }
+
+    /// The part of the LLM prompt about this file. It may go to a cloud service: keep the lists of
+    /// what is sent in DESIGN_DOCUMENT.md and Settings in step with it. The author is left out on purpose.
     func toDescription() -> String {
         var description = "File: \(fileName)\n"
         description += "Type: \(fileExtension.isEmpty ? "no extension" : fileExtension)\n"
@@ -664,16 +662,12 @@ struct FileMetadata: Codable {
             description += "\nContent preview (first \(preview.count) chars):\n\(preview)\n"
         }
 
-        if let author = author, !author.isEmpty {
-            description += "Author: \(author)\n"
-        }
-        
         if let keywords = keywords, !keywords.isEmpty {
             description += "Keywords: \(keywords.joined(separator: ", "))\n"
         }
         
-        if let whereFrom = whereFrom, !whereFrom.isEmpty {
-            description += "Source: \(whereFrom)\n"
+        if let downloadSite {
+            description += "Downloaded from: \(downloadSite)\n"
         }
         
         return description

@@ -11,11 +11,19 @@ final class ProfileStore: ObservableObject {
     @Published var profile: UserProfile
     @Published var knownPeople: [KnownPerson] = []
 
-    private var documentsDirectory: URL {
+    /// Application Support, which no organizer run may touch.
+    nonisolated static var defaultDirectory: URL { LabelStore.defaultURL.deletingLastPathComponent() }
+    /// Where the files were kept before 2026-12-28. Organizing Documents could file them away.
+    nonisolated static var oldDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents")
     }
 
-    init() {
+    private let directory: URL
+    private let legacyDirectory: URL
+
+    init(directory: URL = ProfileStore.defaultDirectory, legacyDirectory: URL = ProfileStore.oldDirectory) {
+        self.directory = directory
+        self.legacyDirectory = legacyDirectory
         profile = UserProfile()
         profile.syncDerivedFields()
         load()
@@ -29,15 +37,32 @@ final class ProfileStore: ObservableObject {
         profile = updated
     }
 
+    /// Where to read `name` from. A file still in the old place is moved to the new one first,
+    /// and read where it is if that fails.
+    private func storedFile(_ name: String) -> URL {
+        let fm = FileManager.default
+        let current = directory.appendingPathComponent(name)
+        let old = legacyDirectory.appendingPathComponent(name)
+        guard !fm.fileExists(atPath: current.path), fm.fileExists(atPath: old.path) else { return current }
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try fm.moveItem(at: old, to: current)
+            return current
+        } catch {
+            print("⚠️ Could not move \(name) to Application Support: \(error.localizedDescription)")
+            return old
+        }
+    }
+
     func load() {
-        let profileURL = documentsDirectory.appendingPathComponent(Self.profileFileName)
+        let profileURL = storedFile(Self.profileFileName)
         if let data = try? Data(contentsOf: profileURL),
            let decoded = try? JSONDecoder().decode(UserProfile.self, from: data) {
             profile = decoded
             profile.syncDerivedFields()
         }
 
-        let peopleURL = documentsDirectory.appendingPathComponent(Self.knownPeopleFileName)
+        let peopleURL = storedFile(Self.knownPeopleFileName)
         if let data = try? Data(contentsOf: peopleURL),
            let decoded = try? JSONDecoder().decode([KnownPerson].self, from: data) {
             knownPeople = decoded
@@ -46,14 +71,15 @@ final class ProfileStore: ObservableObject {
 
     func save() {
         profile.syncDerivedFields()
-        let profileURL = documentsDirectory.appendingPathComponent(Self.profileFileName)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let profileURL = directory.appendingPathComponent(Self.profileFileName)
         if let data = try? JSONEncoder().encode(profile) {
-            try? data.write(to: profileURL)
+            try? data.write(to: profileURL, options: .atomic)
         }
 
-        let peopleURL = documentsDirectory.appendingPathComponent(Self.knownPeopleFileName)
+        let peopleURL = directory.appendingPathComponent(Self.knownPeopleFileName)
         if let data = try? JSONEncoder().encode(knownPeople) {
-            try? data.write(to: peopleURL)
+            try? data.write(to: peopleURL, options: .atomic)
         }
     }
 

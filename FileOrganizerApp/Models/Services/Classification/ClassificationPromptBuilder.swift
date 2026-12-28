@@ -33,7 +33,7 @@ class ClassificationPromptBuilder {
 
     private func buildPersonalDomainPrompt(metadata: FileMetadata) -> String {
         let validSubfolders = ClassificationConstants.personalDomainSubfolders
-        let profileSection = formatUserProfileSection()
+        let profileSection = formatUserProfileSection(for: metadata)
 
         let prompt = """
         You are a personal file organiser. Your job is to classify a file into the
@@ -55,7 +55,7 @@ class ClassificationPromptBuilder {
         1. INTENT OVER NAME
            Ask: what is this file *for*, not what is it called?
            "GeicoVehiclePolicy.pdf" → Personal/Insurance  (not Documents/General)
-           "2021_Avaya_Year_End_Performance.pdf" → Career/Performance Reviews
+           "2021_Acme_Year_End_Performance.pdf" → Career/Performance Reviews
            The file format (.pdf, .docx) does NOT determine the category.
 
         2. LIFE DOMAIN ROUTING  (use content or filename keywords, whichever is clearer)
@@ -111,16 +111,16 @@ class ClassificationPromptBuilder {
         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
         "GeicoVehiclePolicy.pdf" → {"category":"Personal","subfolder":"Insurance","confidence":0.95,"reasoning":"insurance keyword in filename → Personal/Insurance"}
-        "2021_Avaya_Year_End_Performance_Plan.pdf" → {"category":"Career","subfolder":"Performance Reviews","confidence":0.93,"reasoning":"year end + performance keywords → Career/Performance Reviews"}
+        "2021_Acme_Year_End_Performance_Plan.pdf" → {"category":"Career","subfolder":"Performance Reviews","confidence":0.93,"reasoning":"year end + performance keywords → Career/Performance Reviews"}
         "Screenshot 2025-03-11 at 10.40.18 PM.png" → {"category":"Media","subfolder":"Screenshots","confidence":0.97,"reasoning":"temporal prefix 'Screenshot' → Media/Screenshots"}
         "IMG_2344.HEIC" → {"category":"Media","subfolder":"Photos","confidence":0.96,"reasoning":"temporal prefix 'IMG_' → Media/Photos"}
         "Taxes2025.pdf" → {"category":"Finance","subfolder":"Taxes","confidence":0.95,"reasoning":"'taxes' keyword → Finance/Taxes"}
         "MS_2025_1099-CONS_MSSB_LLC.pdf" → {"category":"Finance","subfolder":"Taxes","confidence":0.94,"reasoning":"1099 form → Finance/Taxes"}
-        "MrinalThigale-Resume.docx" → {"category":"Career","subfolder":"Resumes","confidence":0.97,"reasoning":"filename is an actual CV → Career/Resumes"}
+        "JaneDoe-Resume.docx" → {"category":"Career","subfolder":"Resumes","confidence":0.97,"reasoning":"filename is an actual CV → Career/Resumes"}
         "The Ultimate Guide_ Interview Homework - by Aakash Gupta.pdf" → {"category":"Career","subfolder":"Job Prep","confidence":0.92,"reasoning":"interview + homework → Career/Job Prep"}
         "The PM Career Ladder_ Your Unofficial Guide.pdf" → {"category":"Career","subfolder":"Job Prep","confidence":0.93,"reasoning":"PM + career guide/ladder → Career/Job Prep (not Resumes)"}
-        "Aadhaar-Mrinal.pdf" → {"category":"Personal","subfolder":"Identity","confidence":0.95,"reasoning":"aadhaar in filename → Personal/Identity"}
-        "Avaya Reference Letter 2016-2023.docx" → {"category":"Career","subfolder":"Work","confidence":0.90,"reasoning":"reference letter → Career/Work (NOT Identity)"}
+        "Aadhaar-Jane.pdf" → {"category":"Personal","subfolder":"Identity","confidence":0.95,"reasoning":"aadhaar in filename → Personal/Identity"}
+        "Acme Reference Letter 2016-2023.docx" → {"category":"Career","subfolder":"Work","confidence":0.90,"reasoning":"reference letter → Career/Work (NOT Identity)"}
         "eStmt_2024-06-05.pdf" → {"category":"Finance","subfolder":"Bank Statements","confidence":0.92,"reasoning":"eStmt prefix → Finance/Bank Statements (not Taxes)"}
         "Pay Date 2024-07-19.pdf" → {"category":"Finance","subfolder":"Bank Statements","confidence":0.92,"reasoning":"pay date in filename → Finance/Bank Statements"}
         "lucy.css" → {"category":"Projects","subfolder":"Code","confidence":0.90,"reasoning":"stylesheet → Projects/Code (never Media/CSS)"}
@@ -184,7 +184,7 @@ class ClassificationPromptBuilder {
         """
     }
 
-    private func formatUserProfileSection() -> String {
+    private func formatUserProfileSection(for metadata: FileMetadata) -> String {
         guard var profile = userProfile, profile.hasIdentity else {
             return ""
         }
@@ -202,9 +202,15 @@ class ClassificationPromptBuilder {
         if let region = profile.homeRegion, !region.isEmpty {
             lines.append("Default region: \(region) (do NOT add region to mental path unless file is for another jurisdiction)")
         }
-        if !knownPeople.isEmpty {
+        // Other people are named only for a file that already mentions them.
+        let mentioned = knownPeople.filter { person in
+            ([person.displayName] + person.matchTokens).contains { token in
+                PhraseMatch.contains(token, in: metadata.fileName) || PhraseMatch.contains(token, in: metadata.contentPreview ?? "")
+            }
+        }
+        if !mentioned.isEmpty {
             lines.append("Known other people (file is about them, not the primary user):")
-            for person in knownPeople {
+            for person in mentioned {
                 lines.append("  • \(person.displayName) — tokens: \(person.matchTokens.joined(separator: ", "))")
             }
         }

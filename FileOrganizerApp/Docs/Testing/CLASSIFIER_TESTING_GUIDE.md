@@ -46,6 +46,15 @@ Names like `file1.pdf` or `scan.pdf`. Expect low confidence and **Needs Review**
 ### The AI fails
 Stop Ollama, then press **Dry Run**. Expect the message that Ollama is not running. Stop it during a run: the remaining files appear under **Needs Review** with the reason, and stay put.
 
+### The model is missing
+With Ollama running, remove the model with `ollama rm qwen2.5:7b`, then press **Dry Run**. Expect a message with the `ollama pull` command, and no run. Pull it again afterwards (about 4.7 GB).
+
+### Stopping
+Press **Stop** during a dry run, or close the window. Expect no dry run, and no more requests.
+
+### A region only in the text
+Set your home region under Settings. Use a file whose name has no place in it and whose text names another state, such as a payment address. Expect the question "Is this a New-York document?" under **Needs Review**. Yes adds the region folder, No leaves it out.
+
 ### Folders
 A trip folder with mixed file types stays whole. A folder called `Misc` with tax files and résumés (at least two of each) is opened. `Taxes 2023` and `Taxes 2024` move as a set.
 
@@ -65,6 +74,7 @@ On a copy of a folder: move, then **Undo These Moves**. The folder must be exact
 - [ ] Folders that belong together are one row
 - [ ] Code projects and system folders are not moved
 - [ ] A new person's name is asked about first
+- [ ] A region named only in the text is asked about first
 - [ ] Undo restores everything
 - [ ] The app says what to set up when no service is available
 

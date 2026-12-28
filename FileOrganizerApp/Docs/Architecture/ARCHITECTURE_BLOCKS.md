@@ -17,7 +17,7 @@ flowchart TB
   subgraph ORG["Organizer"]
     MOV["AIClassifierMover<br/>plan · move · undo"]
     DRY["DryRunPlanner"]
-    DUP["DuplicateFinder"]
+    DUP["DuplicateFinder<br/>DuplicateTrash"]
   end
   subgraph FOL["Folders"]
     TREE["FolderTree"]
@@ -56,9 +56,10 @@ flowchart TD
   S -->|yes| T[Read the folder tree]
   T --> P[Decide which folders stay whole]
   P --> C[Classify whole folders, then loose files]
+  C -->|Stop or close| ST([Run ends, no dry run])
   C --> D[Work out destinations, clashes, copies]
   D --> R{{Dry run<br/>nothing has moved}}
-  R -->|correct, confirm, choose| D
+  R -->|correct, confirm, answer, choose| D
   R -->|Cancel| X([Nothing changed])
   R -->|Move| M[Log each move, then make it]
   M --> E([Results])
@@ -87,7 +88,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A([File or whole folder]) --> L{Answered by the<br/>user before?}
+  A([File or whole folder]) --> FI{File already in<br/>Category/Subfolder?}
+  FI -->|yes| KEEP[Stays, the AI is not asked]
+  FI -->|no| L{Answered by the<br/>user before?}
   L -->|yes| USER[Use that answer]
   L -->|no| Q[Ask the AI]
   Q --> OK{Usable answer, one of<br/>the 36 folders?}
@@ -96,7 +99,9 @@ flowchart TD
   N -->|yes| ASK[Needs review: ask who it is]
   N -->|no| K{Confident enough?<br/>70%, or 80% for Personal/General}
   K -->|no| H
-  K -->|yes| M[Will move]
+  K -->|yes| G{Region found<br/>only in the text?}
+  G -->|yes| ASKR[Needs review: ask if it is from there]
+  G -->|no| M[Will move]
   USER --> N
 ```
 
@@ -141,7 +146,7 @@ classDiagram
 | Service | Endpoint | Sign-in | Default model |
 |---|---|---|---|
 | Ollama | `http://localhost:11434/api/generate` | None | `qwen2.5:7b` |
-| OpenAI | `https://api.openai.com/v1/chat/completions` | API key | `gpt-4` |
+| OpenAI | `https://api.openai.com/v1/chat/completions` | API key | `gpt-5.6-terra` |
 | Anthropic | `https://api.anthropic.com/v1/messages` | API key | `claude-sonnet-5-6` |
 
 ## Screen states
@@ -150,7 +155,9 @@ classDiagram
 stateDiagram-v2
   [*] --> ChooseService
   ChooseService --> Classifying: Dry Run
+  ChooseService --> ChooseService: Undo Last Run
   Classifying --> ChooseService: Stop
+  Classifying --> [*]: Close
   Classifying --> Review: done
   Review --> ChooseService: Cancel
   Review --> Moving: Move

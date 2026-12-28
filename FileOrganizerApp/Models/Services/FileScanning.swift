@@ -86,11 +86,12 @@ enum FileScanning {
 
     /// Decide where `source` goes inside `folder` without overwriting anything
     /// and without creating a second copy of content that is already there.
-    static func placement(of source: URL, in folder: URL) -> Placement {
+    /// `isClaimed` says which names other files in the same dry run will take.
+    static func placement(of source: URL, in folder: URL, isClaimed: (URL) -> Bool = { _ in false }) -> Placement {
         let fileName = source.lastPathComponent
         let candidate = folder.appendingPathComponent(fileName)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: candidate.path) else { return .moveTo(candidate) }
+        guard fm.fileExists(atPath: candidate.path) || isClaimed(candidate) else { return .moveTo(candidate) }
         if sameContent(source, candidate) { return .identicalExists(candidate) }
 
         // An earlier run may have stored the same content under a timestamped name.
@@ -101,12 +102,20 @@ enum FileScanning {
             if sameContent(source, other) { return .identicalExists(other) }
         }
 
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
-        let ext = (fileName as NSString).pathExtension
-        let renamed = ext.isEmpty ? "\(base)_\(timestamp)" : "\(base)_\(timestamp).\(ext)"
-        return .moveTo(folder.appendingPathComponent(renamed))
+        return .moveTo(timestamped(base, extension: (fileName as NSString).pathExtension, in: folder, isClaimed: isClaimed))
+    }
+
+    /// `base` with the time added, and a number when several files clash within one second.
+    private static func timestamped(_ base: String, extension ext: String, in folder: URL, isClaimed: (URL) -> Bool) -> URL {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let suffix = ext.isEmpty ? "" : "." + ext
+        var url = folder.appendingPathComponent("\(base)_\(stamp)\(suffix)")
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path) || isClaimed(url) {
+            url = folder.appendingPathComponent("\(base)_\(stamp)_\(number)\(suffix)")
+            number += 1
+        }
+        return url
     }
 
     // MARK: - Whole folders
@@ -136,17 +145,12 @@ enum FileScanning {
     }
 
     /// Like `placement(of:in:)`, for a folder. Folders are never merged.
-    static func folderPlacement(of source: URL, in target: URL) -> Placement {
+    static func folderPlacement(of source: URL, in target: URL, isClaimed: (URL) -> Bool = { _ in false }) -> Placement {
         let candidate = target.appendingPathComponent(source.lastPathComponent)
-        guard FileManager.default.fileExists(atPath: candidate.path) else { return .moveTo(candidate) }
+        guard FileManager.default.fileExists(atPath: candidate.path) || isClaimed(candidate) else { return .moveTo(candidate) }
         if sameFolderContent(source, candidate) { return .identicalExists(candidate) }
-        return .moveTo(timestamped(source, in: target))
-    }
-
-    /// The whole name keeps its dots: "App v1.2" has no extension.
-    static func timestamped(_ folder: URL, in target: URL) -> URL {
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        return target.appendingPathComponent("\(folder.lastPathComponent)_\(stamp)")
+        // The whole name keeps its dots: "App v1.2" has no extension.
+        return .moveTo(timestamped(source.lastPathComponent, extension: "", in: target, isClaimed: isClaimed))
     }
 
     static func isInside(_ url: URL, _ folder: URL) -> Bool {

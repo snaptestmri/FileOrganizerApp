@@ -130,7 +130,7 @@ struct UserProfile: Codable, Equatable {
 
 **Default region behavior:** `homeRegion` is the baseline jurisdiction. It is used for classification hints and comparison. It is **not** repeated in every folder path. Only **non-default** detected regions become a path segment (§6.0).
 
-**Storage:** `~/Documents/file_organizer_profile.json` (see `ProfileStore`; known people are in `file_organizer_known_people.json`).
+**Storage:** `~/Library/Application Support/FileOrganizerApp/file_organizer_profile.json` (see `ProfileStore`; known people are in `file_organizer_known_people.json`). Until 2026-12-27 both were in `~/Documents`, where organizing that folder could move them.
 
 ### 4.2 `KnownPerson` (optional, phase 3)
 
@@ -323,7 +323,11 @@ This keeps the common case flat (`Finance/Taxes/…`) while surfacing **other** 
 flowchart LR
     D[Detect region] --> C{Equals default?}
     C -->|yes or nil| F["{category}/{subfolder}"]
-    C -->|no| R["{region}/{category}/{subfolder}"]
+    C -->|no| T{Found only in the text?}
+    T -->|no| R["{region}/{category}/{subfolder}"]
+    T -->|yes| Q{User: is it from there?}
+    Q -->|yes| R
+    Q -->|no| F
 ```
 
 ### 6.1 Path matrix
@@ -478,8 +482,7 @@ CSV export columns: `relativePath`, `ownership`, `subjectName`, `region`.
 ## 11. Privacy & security
 
 - Profile JSON **local only**.
-- Cloud LLM: minimal prompt blurb (name tokens + region label), not full profile file.
-- Ollama: may include full local profile.
+- Every LLM, local or cloud: the user's name, aliases and default region. A known person is named only for a file whose name or text mentions them (since 2026-12-27; before that, all known people went with every file).
 - Telemetry: prefer `ownership` enum + region slug; avoid logging full legal names unless user opts in.
 
 ---
@@ -494,6 +497,7 @@ CSV export columns: `relativePath`, `ownership`, `subjectName`, `region`.
 | **12.4** | Location / region | **Default region in Settings** (e.g. California). Region is a **folder dimension only when detected region ≠ default**. Default is **not** prefixed on every path. Non-default examples: `New-York/Finance/Taxes/`, `Others/Jon Richardson/India/Legal/…`. |
 | **12.5** | New names (2026-12-26) | **Ask first.** `Others/{person}/` is created only for people in Known People. A new name found by a filename pattern is held in the dry run as "Is this about …?". Yes adds the person; No is remembered in `UserProfile.notOtherPeople`. |
 | **12.6** | Text matching (2026-12-26) | **Whole words only** (`PhraseMatch`). State codes such as `NY` count only in capitals and in an address. |
+| **12.7** | Region only in the text (2026-12-27) | **Ask first.** A text can name a place for many reasons, such as a payment address. The file is held as "Is this a New-York document?". Yes adds the region folder, No leaves it out. A file already filed without the region is not asked about again. A region in the file name, or from Known People, is used directly. |
 
 These supersede any earlier “open questions” in chat; implementation must follow §6.
 

@@ -35,15 +35,16 @@ The app uses `qwen2.5:7b` (about 4.7 GB). Internet is needed only for the instal
 
 - File name, extension, type, size and dates
 - Parent folder name and the names of other files in it
-- Author, keywords and download source, if the file has them
+- Keywords and the web site it was downloaded from, if the file has them
 - Up to 500 characters of text from text, PDF and Word files
-- Your profile and known people, if you filled them in under Settings
+- Your name, aliases and region, if you filled them in under Settings, and any known person the file mentions
 - Your earlier answers for similar files
 
 It does not get the whole file or its full path. With Ollama, all of this goes only to `localhost:11434`.
 
 ## What stays put
 
+- **Files that are already filed**, such as anything directly in `Finance/Taxes`. They are not sent to the AI. Turn on **Check files that are already filed again** to include them.
 - **Anything the AI is unsure about**, or could not answer. It is listed under **Needs Review** with the reason.
 - **System folders**, such as Library and Applications. Desktop, Documents and Downloads never move themselves.
 - **Code projects**, `.app` bundles and hidden files.
@@ -60,9 +61,13 @@ curl http://localhost:11434/api/tags
 
 If there is no answer, run `ollama serve`, then press **Dry Run** again.
 
+### "Ollama is running, but the model qwen2.5:7b is not installed"
+
+The model was never downloaded, or was removed. Run `ollama pull qwen2.5:7b`, then press **Dry Run** again. `ollama list` shows what is installed.
+
 ### Many files under Needs Review with "LLM failed"
 
-The model is probably missing. Check with `ollama list`, and pull it with `ollama pull qwen2.5:7b`. An "HTTP 404" in the reason means the same.
+Ollama stopped or gave no usable answer during the run. The reason on each file says which. An "HTTP 404" means the model was removed. Check that Ollama is running, then do the dry run again.
 
 ### Slow, or timeouts
 

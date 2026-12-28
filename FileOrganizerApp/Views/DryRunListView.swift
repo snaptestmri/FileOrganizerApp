@@ -14,6 +14,8 @@ struct DryRunListView: View {
     var onChooseFolder: ((DryRunRow, FolderChoice, String?, String?) -> Void)? = nil
     /// When set, a row with an unknown name asks about it. Called with the name and the user's answer.
     var onAnswerPerson: ((String, Bool) -> Void)? = nil
+    /// When set, a row with a region found only in its text asks about it. Called with the row and the answer.
+    var onAnswerRegion: ((DryRunRow, Bool) -> Void)? = nil
     /// Source paths the user has already labelled (corrected or confirmed).
     var labeledPaths: Set<String> = []
     @State private var filter: Filter = .changes
@@ -140,6 +142,17 @@ struct DryRunListView: View {
         }
     }
 
+    @ViewBuilder
+    private func regionQuestion(for row: DryRunRow) -> some View {
+        if let onAnswerRegion, let region = row.suggestedRegion {
+            Section("Its text mentions \(region). Is it a \(region) document?") {
+                Button("Yes, file under \(region)") { onAnswerRegion(row, true) }
+                Button("No, leave the region out") { onAnswerRegion(row, false) }
+            }
+            Divider()
+        }
+    }
+
     private func folderMenu(for row: DryRunRow) -> some View {
         Menu {
             personQuestion(for: row)
@@ -169,6 +182,7 @@ struct DryRunListView: View {
         let labeled = row.sourcePath.map(labeledPaths.contains) ?? false
         Menu {
             personQuestion(for: row)
+            regionQuestion(for: row)
             if let onConfirm, row.method != ClassificationMethod.user.rawValue {
                 Button("Looks right") { onConfirm(row) }
                 Divider()
@@ -189,13 +203,15 @@ struct DryRunListView: View {
                 }
             }
         } label: {
-            Text(row.suggestedName != nil ? "Answer…" : row.corrected ? "Corrected" : (labeled ? "Confirmed" : "Check…"))
-                .foregroundColor(row.suggestedName != nil ? .accentColor : row.corrected ? .orange : (labeled ? .green : .accentColor))
+            Text(asks(row) ? "Answer…" : row.corrected ? "Corrected" : (labeled ? "Confirmed" : "Check…"))
+                .foregroundColor(asks(row) ? .accentColor : row.corrected ? .orange : (labeled ? .green : .accentColor))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("Pick the right folder. Your answer is used for this run and saved as a label to improve the classifier.")
     }
+
+    private func asks(_ row: DryRunRow) -> Bool { row.suggestedName != nil || row.suggestedRegion != nil }
 
     private var summary: String {
         var parts = ["\(report.rows.count - report.count(.opened)) items checked", "\(report.moveSummary) would move"]
@@ -216,7 +232,8 @@ struct DryRunListView: View {
 
     /// Confidence, then why the file was given this folder.
     private func reason(_ row: DryRunRow) -> String {
-        [row.suggestedName.map { "Is this about \($0)?" }, row.confidence.map { "\(Int(($0 * 100).rounded()))%" }, row.reason]
+        [row.suggestedName.map { "Is this about \($0)?" }, row.suggestedRegion.map { "Is this a \($0) document?" },
+         row.confidence.map { "\(Int(($0 * 100).rounded()))%" }, row.reason]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
@@ -225,7 +242,7 @@ struct DryRunListView: View {
         switch action {
         case .move: return .primary
         case .moveRenamed: return .orange
-        case .alreadyThere, .needsReview, .needsPerson: return .orange
+        case .alreadyThere, .needsReview, .needsPerson, .needsRegion: return .orange
         case .noChange, .opened, .leftInPlace: return .secondary
         }
     }

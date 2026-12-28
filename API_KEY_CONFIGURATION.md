@@ -71,13 +71,13 @@ OPENAI_API_KEY="sk-..." swift test --filter ClassifierComparisonTests.testCompar
    - Starts with: `sk-`
    - Example: `sk-proj-abc123def456...`
 
-3. **Default Model:** `gpt-4`
-   - Available models: `gpt-4`, `gpt-4-turbo`, `gpt-3.5-turbo`
-   - Can be changed in code: `OpenAILLMService(apiKey: key, model: "gpt-3.5-turbo")`
+3. **Default Model:** `gpt-5.6-terra`
+   - Set in one place: `OpenAILLMService.defaultModel`. The key test in Settings uses the same model
+   - `gpt-4` and `gpt-3.5-turbo` were [shut down on 2026-10-23](https://developers.openai.com/api/docs/deprecations)
 
 4. **Default Settings:**
-   - `maxTokens`: 500
-   - `temperature`: 0.3
+   - `maxTokens`: 4096, including the model's reasoning
+   - Reasoning effort: low. No temperature, because reasoning models reject it
 
 ### Anthropic (Claude)
 
@@ -142,8 +142,8 @@ The model is chosen in code, in `updateClassificationManager()` in `AIClassifica
 ```swift
 let llmService = OpenAILLMService(
     apiKey: "sk-...",
-    model: "gpt-4-turbo",  // Change model
-    maxTokens: 1000        // Change max tokens
+    model: "gpt-5.6-sol",  // Change model
+    maxTokens: 8192        // Change max tokens
 )
 ```
 
@@ -265,7 +265,7 @@ let key = KeychainManager.shared.retrieve(for: "openai")
 | Service | API Key Required | Cost | Speed | Privacy | Models |
 |---------|-----------------|------|-------|---------|--------|
 | **Ollama** | ❌ No | Free | Medium | ✅ 100% Private | qwen2.5:7b (default) |
-| **OpenAI** | ✅ Yes | Paid | Fast | ⚠️ Cloud | gpt-4, gpt-3.5-turbo |
+| **OpenAI** | ✅ Yes | Paid | Fast | ⚠️ Cloud | gpt-5.6-terra (default) |
 | **Anthropic** | ✅ Yes | Paid | Fast | ⚠️ Cloud | claude-sonnet-5-6 (default) |
 
 ---
@@ -318,7 +318,7 @@ let key = KeychainManager.shared.retrieve(for: "openai")
 - Anthropic: `anthropic_api_key`
 
 ### Default Models
-- OpenAI: `gpt-4`
+- OpenAI: `gpt-5.6-terra`
 - Anthropic: `claude-sonnet-5-6`
 - Ollama: `qwen2.5:7b`
 

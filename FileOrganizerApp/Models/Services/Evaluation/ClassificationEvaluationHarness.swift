@@ -76,6 +76,26 @@ final class ClassificationEvaluationHarness {
         )
     }
 
+    /// Classifies labelled files the way the app does: ten at a time, and with no rules
+    /// standing in when the AI fails. Read the result from `EvaluationReport.accuracy`.
+    func evaluate(labelled files: [LabelledFile], config: EvaluationConfig, llmService: LLMService) async -> EvaluationReport {
+        let manager = config.makeClassificationManager(llmService: llmService)
+        manager.useFallbackOnFailure = false
+        var rows: [EvaluationRow] = []
+        for start in stride(from: 0, to: files.count, by: 10) {
+            let batch = files[start..<min(start + 10, files.count)]
+            let began = Date()
+            let results = await manager.classifyFiles(batch.map(\.metadata))
+            let each = Date().timeIntervalSince(began) * 1000 / Double(batch.count)
+            for (file, result) in zip(batch, results) {
+                rows.append(EvaluationRow(fileName: file.metadata.fileName, filePath: file.metadata.fileName, result: result,
+                                          durationMs: each, expected: file.expected))
+            }
+        }
+        return EvaluationReport(config: config, runLabel: config.runLabel, sourceDescription: "labelled files",
+                                generatedAt: Date(), rows: rows)
+    }
+
     /// Classifies each file using only `FallbackClassifier` (no LLM).
     func evaluateFallbackOnly(
         fileSet: EvaluationFileSet,
@@ -268,7 +288,7 @@ final class ClassificationEvaluationHarness {
                 return skippedResult(backend: backend)
             }
             let manager = backendConfig.makeClassificationManager(
-                llmService: OpenAILLMService(apiKey: apiKey, model: "gpt-4", maxTokens: 500)
+                llmService: OpenAILLMService(apiKey: apiKey)
             )
             let result = await manager.classifyFile(metadata)
             return makeRunResult(backend: backend, result: result, start: start, error: nil)
