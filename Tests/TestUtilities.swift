@@ -9,13 +9,6 @@ extension String {
     }
 }
 
-extension KeywordStore {
-    /// Empty in-memory store for unit tests (does not read/write ~/Documents JSON).
-    static func isolatedForTests() -> KeywordStore {
-        KeywordStore(loadFromDisk: false)
-    }
-}
-
 extension FileMetadata {
     /// Builds test metadata with personal-domain signal defaults.
     static func forTest(

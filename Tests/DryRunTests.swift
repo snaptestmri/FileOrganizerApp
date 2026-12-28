@@ -94,28 +94,13 @@ final class DryRunTests: XCTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.appendingPathComponent("Media/Photos").path).count, 2)
     }
 
-    // MARK: - Keyword organizer
-
-    func testKeywordDryRunIncludesUnmatchedFilesAndMovesNothing() throws {
-        try file("w2_2023.pdf", "tax")
-        try file("holiday notes.txt")
-        let before = snapshot()
-        let rules = [KeywordEntry(keyword: "w2", subfolder: "Taxes", category: "Finance")]
-
-        let report = FileMover(sourceFolder: root).dryRun(with: rules)
-
-        XCTAssertEqual(snapshot(), before)
-        XCTAssertEqual(row(report, "w2_2023.pdf", in: "")?.proposedLocation, "Finance/Taxes")
-        XCTAssertEqual(row(report, "w2_2023.pdf", in: "")?.action, .move)
-        XCTAssertEqual(row(report, "holiday notes.txt", in: "")?.action, .noRule)
-        XCTAssertEqual(row(report, "holiday notes.txt", in: "")?.proposedLocation, "")
-    }
-
     // MARK: - CSV
 
     func testCSVHasHeaderAndEscapesCommasAndQuotes() throws {
-        try file("Smith, John \"draft\".pdf")
-        let report = FileMover(sourceFolder: root).dryRun(with: [])
+        let report = DryRunReport(sourceFolder: root, createdAt: Date(), rows: [
+            DryRunRow(fileName: "Smith, John \"draft\".pdf", currentLocation: "", proposedLocation: "",
+                      proposedName: "Smith, John \"draft\".pdf", action: .noChange)
+        ])
         let lines = report.csv().split(separator: "\n").map(String.init)
         XCTAssertEqual(lines.first, DryRunReport.csvHeader)
         XCTAssertTrue(lines[1].hasPrefix("\"Smith, John \"\"draft\"\".pdf\",(top level),(top level),"), lines[1])

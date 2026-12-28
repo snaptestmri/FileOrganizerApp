@@ -7,7 +7,6 @@ final class SubfolderHandlingTests: XCTestCase {
     
     // MARK: - Test Properties
     var tempDirectory: URL!
-    var fileMover: FileMover!
     var classificationManager: FileClassificationManager!
     
     // MARK: - Setup and Teardown
@@ -21,9 +20,6 @@ final class SubfolderHandlingTests: XCTestCase {
         
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         
-        // Initialize FileMover
-        fileMover = FileMover(sourceFolder: tempDirectory)
-        
         classificationManager = FileClassificationManager(
             llmService: StubLLMService.fast(),
             telemetryService: TelemetryService.shared,
@@ -35,64 +31,18 @@ final class SubfolderHandlingTests: XCTestCase {
     override func tearDownWithError() throws {
         // Clean up temporary directory
         try? FileManager.default.removeItem(at: tempDirectory)
-        fileMover = nil
         classificationManager = nil
         TelemetryService.shared.clearData()
         try super.tearDownWithError()
     }
     
     // MARK: - Recursive File Collection Tests
-    
-    func testFileMoverCollectsFilesFromSubfolders() throws {
-        // Create folder structure:
-        // tempDirectory/
-        //   ├── top_level.pdf
-        //   ├── top_level.jpg
-        //   └── Subfolder/
-        //       ├── subfolder_file1.pdf
-        //       ├── subfolder_file2.jpg
-        //       └── NestedSubfolder/
-        //           └── nested_file.txt
-        
-        let topLevelPDF = tempDirectory.appendingPathComponent("top_level.pdf")
-        let topLevelJPG = tempDirectory.appendingPathComponent("top_level.jpg")
-        let subfolder = tempDirectory.appendingPathComponent("Subfolder")
-        let subfolderFile1 = subfolder.appendingPathComponent("subfolder_file1.pdf")
-        let subfolderFile2 = subfolder.appendingPathComponent("subfolder_file2.jpg")
-        let nestedSubfolder = subfolder.appendingPathComponent("NestedSubfolder")
-        let nestedFile = nestedSubfolder.appendingPathComponent("nested_file.txt")
-        
-        // Create files
-        try "content".write(to: topLevelPDF, atomically: true, encoding: .utf8)
-        try "content".write(to: topLevelJPG, atomically: true, encoding: .utf8)
-        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
-        try "content".write(to: subfolderFile1, atomically: true, encoding: .utf8)
-        try "content".write(to: subfolderFile2, atomically: true, encoding: .utf8)
-        try FileManager.default.createDirectory(at: nestedSubfolder, withIntermediateDirectories: true)
-        try "content".write(to: nestedFile, atomically: true, encoding: .utf8)
-        
-        // Use reflection to access private method (or make it internal for testing)
-        // For now, we'll test through the public interface
-        let keywords = [
-            KeywordEntry(keyword: "top_level", subfolder: "General", category: "Documents"),
-            KeywordEntry(keyword: "subfolder", subfolder: "General", category: "Documents"),
-            KeywordEntry(keyword: "nested", subfolder: "General", category: "Documents")
-        ]
-        
-        var processedFiles: [String] = []
-        let results = try fileMover.runWithProgress(with: keywords) { current, total, fileName in
-            processedFiles.append(fileName)
-        }
-        
-        // Should process files from all levels
-        XCTAssertTrue(processedFiles.contains("top_level.pdf") || processedFiles.contains("top_level.jpg"))
-        XCTAssertTrue(processedFiles.contains("subfolder_file1.pdf") || processedFiles.contains("subfolder_file2.jpg"))
-        XCTAssertTrue(processedFiles.contains("nested_file.txt"))
-        
-        // Verify total files processed
-        XCTAssertGreaterThan(results.processedFiles, 0)
+
+    private func foundNames() -> [String] {
+        FileScanning.organizableFiles(in: tempDirectory).map(\.lastPathComponent).sorted()
     }
     
+
     func testAIClassifierMoverCollectsFilesFromSubfolders() async throws {
         // Create folder structure with files in subfolders
         let subfolder = tempDirectory.appendingPathComponent("Financial")
@@ -132,12 +82,7 @@ final class SubfolderHandlingTests: XCTestCase {
         try FileManager.default.createDirectory(at: emptySubfolder2, withIntermediateDirectories: true)
         try "content".write(to: file, atomically: true, encoding: .utf8)
         
-        let keywords = [KeywordEntry(keyword: "file", subfolder: "General", category: "Documents")]
-        
-        let results = try fileMover.runWithProgress(with: keywords) { _, _, _ in }
-        
-        // Should only process the file, not crash on empty folders
-        XCTAssertEqual(results.processedFiles, 1)
+        XCTAssertEqual(foundNames(), ["file.pdf"])
     }
     
     func testRecursiveCollectionHandlesDeepNesting() throws {
@@ -154,16 +99,7 @@ final class SubfolderHandlingTests: XCTestCase {
             filePaths.append(file)
         }
         
-        let keywords = [KeywordEntry(keyword: "file", subfolder: "General", category: "Documents")]
-        
-        var processedCount = 0
-        let results = try fileMover.runWithProgress(with: keywords) { _, _, _ in
-            processedCount += 1
-        }
-        
-        // Should process all files from all nesting levels
-        XCTAssertEqual(processedCount, 5)
-        XCTAssertEqual(results.processedFiles, 5)
+        XCTAssertEqual(foundNames(), filePaths.map(\.lastPathComponent))
     }
     
     // MARK: - Folder Context Extraction Tests
@@ -394,16 +330,7 @@ final class SubfolderHandlingTests: XCTestCase {
         try "hidden".write(to: hiddenFile, atomically: true, encoding: .utf8)
         try "visible".write(to: visibleFile, atomically: true, encoding: .utf8)
         
-        let keywords = [KeywordEntry(keyword: "visible", subfolder: "General", category: "Documents")]
-        
-        var processedFiles: [String] = []
-        _ = try fileMover.runWithProgress(with: keywords) { _, _, fileName in
-            processedFiles.append(fileName)
-        }
-        
-        // Should process visible file but not hidden file
-        XCTAssertTrue(processedFiles.contains("visible_file.txt"))
-        XCTAssertFalse(processedFiles.contains(".hidden_file.txt"))
+        XCTAssertEqual(foundNames(), ["visible_file.txt"])
     }
     
     func testRecursiveCollectionHandlesSpecialCharacters() throws {
@@ -414,12 +341,7 @@ final class SubfolderHandlingTests: XCTestCase {
         try FileManager.default.createDirectory(at: specialFolder, withIntermediateDirectories: true)
         try "content".write(to: file, atomically: true, encoding: .utf8)
         
-        let keywords = [KeywordEntry(keyword: "file", subfolder: "General", category: "Documents")]
-        
-        let results = try fileMover.runWithProgress(with: keywords) { _, _, _ in }
-        
-        // Should handle special characters without crashing
-        XCTAssertGreaterThanOrEqual(results.processedFiles, 0)
+        XCTAssertEqual(foundNames(), ["file-name_with.special@chars.pdf"])
     }
     
     func testMetadataExtractionForFilesInNestedSubfolders() throws {
