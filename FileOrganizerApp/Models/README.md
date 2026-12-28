@@ -14,7 +14,7 @@ Models/
 │   ├── AIClassifierMover.swift       # Plan, move and undo a run; move log
 │   ├── DryRun.swift                  # Dry run rows and CSV; names and clashes
 │   ├── FileScanning.swift            # Reading the disk; what to skip; hashes
-│   ├── DuplicateFinder.swift         # Files with identical content
+│   ├── DuplicateFinder.swift         # Files with identical content; moving a copy to the Trash
 │   ├── TelemetryService.swift        # Local statistics, in memory
 │   ├── ABTestingService.swift        # Experiments; not connected to the app
 │   ├── iCloudFileManager.swift       # Placeholder; lists nothing
@@ -41,6 +41,7 @@ Models/
 │   ├── LLM/
 │   │   ├── LLMService.swift          # Protocol
 │   │   ├── OllamaLLMService.swift    # On this Mac
+│   │   ├── OllamaStatus.swift        # Is it running, and is the model installed?
 │   │   ├── OpenAILLMService.swift
 │   │   ├── AnthropicLLMService.swift
 │   │   ├── OrderedJSON.swift         # JSON with a fixed field order, for Ollama

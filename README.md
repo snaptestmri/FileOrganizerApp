@@ -7,7 +7,7 @@ A macOS app for organizing files with **AI-powered classification**. Built with 
 | Feature | Description |
 |---------|-------------|
 | **AI Classification** | Sort files and whole folders with Ollama, OpenAI, or Anthropic. Review first, undo after |
-| **Duplicate Checker** | Find duplicate files across folders |
+| **Duplicate Checker** | Find duplicate files across folders, show them in Finder, and move extra copies to the Trash |
 | **iCloud File Browser** | Placeholder; lists nothing yet |
 | **Settings** | API keys, your profile, known people |
 
@@ -27,7 +27,7 @@ cd FileOrganizerApp
 swift build
 swift run
 
-# Run tests
+# Run tests (GitHub also runs them on every pull request)
 swift test
 
 # Run a focused test suite
@@ -82,6 +82,7 @@ FileOrganizerApp/
 │       ├── Storage/            # Profiles, labels
 │       └── Constants/          # Taxonomy, regions
 ├── Tests/                      # XCTest suites
+├── .github/workflows/          # CI: build and test on GitHub
 ├── Docs/Guides/                # Cross-cutting developer guides
 └── FileOrganizerApp/Docs/      # Detailed app documentation
 ```

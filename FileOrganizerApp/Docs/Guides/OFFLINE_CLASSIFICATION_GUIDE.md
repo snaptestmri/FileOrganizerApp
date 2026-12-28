@@ -60,9 +60,13 @@ curl http://localhost:11434/api/tags
 
 If there is no answer, run `ollama serve`, then press **Dry Run** again.
 
+### "Ollama is running, but the model qwen2.5:7b is not installed"
+
+The model was never downloaded, or was removed. Run `ollama pull qwen2.5:7b`, then press **Dry Run** again. `ollama list` shows what is installed.
+
 ### Many files under Needs Review with "LLM failed"
 
-The model is probably missing. Check with `ollama list`, and pull it with `ollama pull qwen2.5:7b`. An "HTTP 404" in the reason means the same.
+Ollama stopped or gave no usable answer during the run. The reason on each file says which. An "HTTP 404" means the model was removed. Check that Ollama is running, then do the dry run again.
 
 ### Slow, or timeouts
 

@@ -120,7 +120,7 @@ Added 2026-12-27. System folders never move, and **Keep together** cannot overri
 | The Music and TV apps' library folders | Never | Left alone when `Music` or `Movies` is organized |
 | Any folder that contains one of these | Never | Its other contents only when the user chooses that folder itself |
 
-Tidying up never removes a system folder, even an empty one. The duplicate checker still scans them, because it moves nothing while scanning.
+Tidying up never removes a system folder, even an empty one. The duplicate checker still scans them, because it moves nothing while scanning. It never trashes a file from a folder whose contents are never touched.
 
 Packages such as `.app` or `.pages` do not trigger this. They are safe to move inside a bundle.
 
@@ -246,7 +246,7 @@ A bundle lands at `[prefix/]Category/Subfolder/<folder name>/`.
 |---|---|
 | Nothing with that name | Move |
 | A folder with identical contents (same relative paths, same file hashes, ignoring `.DS_Store`) | Skip and leave the source in place |
-| Anything else with that name | Move with a timestamp added to the name, as files do today |
+| Anything else with that name | Move with a timestamp added to the name, and a number if several clash, as files do |
 
 Folders are never merged. Dots in folder names are not treated as extensions, so `App v1.2` becomes `App v1.2_<timestamp>`.
 

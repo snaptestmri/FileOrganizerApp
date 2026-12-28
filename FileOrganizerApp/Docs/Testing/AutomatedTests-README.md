@@ -13,6 +13,14 @@ Tests use stub services and temporary folders. No test moves files outside them.
 | **Moving and safety** | |
 | `SystemFoldersTests` | System folders never move, and their contents are not touched |
 | `OrganizerSafetyTests` | Clashes, identical copies, projects, duplicate finder |
+| `DuplicateTrashTests` | Either copy can be trashed, never the last, changed or system one |
+| `RunReliabilityTests` | Many files with one name; stopping a run |
+| `RegionQuestionTests` | Asking about a region found only in the text |
+| `OllamaStatusTests` | Ollama running, and its model installed |
+| `OpenAILLMServiceTests` | The request to OpenAI and its errors |
+| `KeywordHintTests` | Keywords match whole words; a rule never files on its own |
+| `UndoLaterTests` | Undo after closing, renaming, or missing files |
+| `ProfileStoreTests` | Where the profile is kept, and moving old files there |
 | `MoveReviewAndUndoTests` | Nothing moves before confirming; the log; undo; interrupted runs |
 | `DryRunTests` | Rows, counts and CSV |
 | **Folders** | |
@@ -52,6 +60,10 @@ swift test --filter ReviewAndLearningTests.testWithoutRulesAFailedAnswerWaitsFor
 
 `FileOrganizerApp/scripts/run_tests.sh` deletes `.build` and runs everything. Run it from the project root.
 
+## On GitHub (CI)
+
+[tests.yml](../../../.github/workflows/tests.yml) builds the app and runs every suite on each pull request and each push to `main`. There is no Ollama and no API key there, so the tests that need a real AI service skip themselves. Run those on your Mac, with Ollama running, before changing the prompt or the model.
+
 ## Allure report
 
 Shows pass or fail for each step. Needs Xcode and Node.js.
@@ -73,6 +85,8 @@ npx allure open allure-report
 ```
 
 Opening `index.html` directly often shows an empty report, because the page loads its data over HTTP.
+
+Reports (`allure-report*/`, `TestResults/`) are not kept in git. Make them again when you need them.
 
 To add steps to a test:
 

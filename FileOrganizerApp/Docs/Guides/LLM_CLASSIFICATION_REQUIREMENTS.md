@@ -14,13 +14,13 @@ These decide what may move. They take priority over everything below.
 |---|---|---|
 | R1 | **System folders never move.** Nothing inside `/System`, `/Library`, `/Applications`, `~/Library` or `~/Applications` is touched, except the cloud drives stored under `~/Library`. Desktop, Documents, Downloads, Movies, Music, Pictures, Public, home folders, disks and cloud drives stay where they are; their contents are organized only when the user chooses that folder. | ✅ |
 | R2 | System folders are recognized by location, not by name. A folder called "Documents" inside Downloads is an ordinary folder. | ✅ |
-| R3 | **The AI decides where files go.** There is no rule-based service and no keyword organizer. | ✅ |
+| R3 | **The AI decides where files go.** There is no rule-based service and no keyword organizer. When a correction rule disagrees with the AI about the folder, its folder is only a suggestion and the file waits for review. | ✅ |
 | R4 | When the AI cannot place a file, the app does not guess. The file is listed under Needs Review with the reason and stays where it is. | ✅ |
 | R5 | **A folder stays whole until its contents have different themes.** The same test is applied to each folder up the chain. | ✅ |
 | R6 | Numbered and yearly sibling folders (`Taxes 2023`, `Taxes 2024`) stay together as a set. | ✅ |
 | R7 | Folders are never merged into each other. | ✅ |
 | R8 | Nothing moves before the user has seen a dry run and pressed Move. | ✅ |
-| R9 | Every move is logged before it happens and can be undone, even after a crash. Undo never overwrites. | ✅ |
+| R9 | Every move is logged before it happens and can be undone, even after a crash, after closing the window, or after renaming the organized folder. Undo never overwrites. | ✅ |
 | R10 | Code projects, `.app` bundles and hidden items are left alone. | ✅ |
 
 Details: [Keeping Folders Together](../Architecture/FOLDER_BUNDLE_DESIGN.md) for R1–R7.
@@ -35,9 +35,9 @@ Details: [Keeping Folders Together](../Architecture/FOLDER_BUNDLE_DESIGN.md) for
 | C2 | Answers are limited to a fixed set of 6 categories and 36 subfolders. An answer outside it is rejected. | ✅ |
 | C3 | Each answer has a confidence and a reason that the user can read. | ✅ |
 | C4 | Answers under 70% confidence are held for review (under 80% for Personal/General). | ✅ |
-| C5 | If the chosen service is unavailable, the app says what to set up and does not start. | ✅ |
+| C5 | If the chosen service is unavailable, or the Ollama model is not installed, the app says what to set up and does not start. | ✅ |
 | C6 | Documents about another person go under that person's folder, once the user has confirmed the name. | ✅ |
-| C7 | Documents from a region other than the home region go under that region. | ✅ |
+| C7 | Documents from a region other than the home region go under that region. When only the text names the region, not the file name, the app asks first. | ✅ |
 | C8 | An LLM settles folder themes that the theme rules leave unsure. | ⬜ Phase 3. Until then those folders are kept together and held for review |
 | C9 | Choose the model in the app. | ⬜ Set in code |
 | C10 | Custom instructions or templates ("by project", "by client"). | ⬜ |
@@ -92,7 +92,7 @@ The profile (name, aliases, home region, known people) set in Settings is also p
 
 | # | Requirement | Status |
 |---|---|---|
-| F1 | Files are classified in batches of 10; Stop takes effect between batches. | ✅ |
+| F1 | Files are classified in batches of 10; Stop, or closing the window, cancels the requests under way and leaves no dry run. A move that has started is finished. | ✅ |
 | F2 | Ollama timeouts are retried (up to 2 retries). | ✅ |
 | F3 | Cost estimate, usage tracking and spending limits for paid services. | ⬜ |
 | F4 | Rate limiting and retries for cloud services. | ⬜ |
@@ -105,6 +105,7 @@ The profile (name, aliases, home region, known people) set in Settings is also p
 | # | Requirement | Status |
 |---|---|---|
 | T1 | Find files with identical content across one or more folders and their subfolders. | ✅ |
+| T1a | Show any copy in Finder or move it to the Trash. The copies are checked again first, and the last one is never trashed. | ✅ |
 | T2 | iCloud File Browser. | ⬜ The page exists but lists nothing |
 
 ---
@@ -127,7 +128,7 @@ The profile (name, aliases, home region, known people) set in Settings is also p
 2. Choose a service and press **Dry Run**.
 3. Check the list. Correct, confirm, or decide what happens to a folder.
 4. Press **Move**.
-5. If something is wrong, press **Undo These Moves**.
+5. If something is wrong, press **Undo These Moves**. Later, open the same folder again and press **Undo Last Run**.
 
 ---
 

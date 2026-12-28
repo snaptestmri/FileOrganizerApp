@@ -68,6 +68,7 @@ The app files the contents of a folder by what each item is for: Career, Finance
 | Move, Move (renamed) | Yes | Will Move |
 | Needs review | No | Needs Review |
 | Needs review: new name | No, asks whether this is another person | Needs Review |
+| Needs review: region | No, asks whether a region named only in the text counts | Needs Review |
 | Skip: identical copy already there | No | Won't Move |
 | Opened: different themes | The folder itself does not; its contents have their own rows | Won't Move |
 | Left in place | No | Won't Move |
@@ -92,7 +93,7 @@ The app files the contents of a folder by what each item is for: Career, Finance
 
 ### FileClassificationManager
 
-`classifyFile(_:)` returns the user's own answer if there is one for this file. Otherwise it asks the AI, corrects known mistakes (`normalizeLLMClassification`) and checks the answer against the schema.
+`classifyFile(_:)` returns the user's own answer if there is one for this file. Otherwise it asks the AI, corrects known mistakes (`normalizeLLMClassification`) and checks the answer against the schema. When a correction changes the folder, not just its spelling, the confidence is capped at 0.65 so the user checks it.
 
 `useFallbackOnFailure` decides what happens when that fails:
 
@@ -108,6 +109,16 @@ The app files the contents of a folder by what each item is for: Career, Finance
 ### SystemFolders
 
 `isOffLimits` is true for folders whose contents may never be touched. `isFixed` is true for folders that may not move but whose contents may be organized when the user chooses them. Both compare locations, not names.
+
+### DuplicateFinder and DuplicateTrash
+
+`DuplicateFinder` groups files with identical content. It changes nothing. `DuplicateTrash.trash(_:in:)` moves one copy to the macOS Trash when the user presses **Move to Trash**. It reads the copies again first and refuses when:
+
+- the file changed, moved or was deleted since the scan
+- no other identical copy is left
+- the file is in a folder that is off limits (`SystemFolders.isOffLimits`)
+
+These files are not in a move log. The user puts them back from the Trash.
 
 ### SubjectResolver and LocationResolver
 
@@ -150,14 +161,17 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 
 | Problem | What happens |
 |---|---|
-| Service not available at the start | A message says what to set up. Nothing runs |
+| Service not available, or Ollama model not installed, at the start | A message says what to set up. Nothing runs |
 | Request fails, times out, or the key is wrong | The file is held for review with the reason |
 | Answer cannot be read, or names an unknown folder | Same |
 | Ollama timeout | Up to 2 retries first |
 | Folder cannot be read | Left in place |
-| Same name at the destination | Renamed, or skipped if the content is identical. Folders are never merged |
+| Same name at the destination | Renamed with the time, plus a number if several clash, or skipped if the content is identical. Folders are never merged |
 | File gone, or folder changed, since the dry run | Skipped |
 | The app quits while moving | The next run in that folder offers **Undo Interrupted Run** |
+| The window was closed after a run | Opening that folder again offers **Undo Last Run**, newest run first |
+| The organized folder was renamed or moved | Undo still works: the log's paths follow the folder |
+| An item is not where the run put it | It stays in the log, so undo can be tried again |
 | No log can be written | Nothing moves |
 
 ---
@@ -169,7 +183,7 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | Move logs | `.fileorganizer/` inside the organized folder |
 | Corrections and confirmations | `~/Library/Application Support/FileOrganizerApp/labels.jsonl` |
 | Folder choices | `~/Library/Application Support/FileOrganizerApp/folder-decisions.jsonl` |
-| Profile and known people | `~/Documents/file_organizer_profile.json`, `~/Documents/file_organizer_known_people.json` |
+| Profile and known people | `file_organizer_profile.json` and `file_organizer_known_people.json` in `~/Library/Application Support/FileOrganizerApp/`. Files from older versions are moved there from `~/Documents` |
 | API keys | App preferences (`UserDefaults`), as plain text |
 
 ---
@@ -188,10 +202,10 @@ The prompt contains the file's metadata, up to 500 characters of text from text,
 
 ## 9. Performance
 
-- Files are classified in batches of 10 concurrent requests. Stop takes effect between batches.
+- Files are classified in batches of 10 concurrent requests. Stop, or closing the window, cancels them.
 - A whole folder costs one request, however many files it holds.
 - After a correction or a folder choice, answers already received are reused.
-- The duplicate checker compares sizes first and hashes only files of equal size.
+- The duplicate checker compares sizes first and hashes only files of equal size. Trashing a copy hashes it and the other copies again, in the background.
 
 ---
 
@@ -211,7 +225,7 @@ The prompt contains the file's metadata, up to 500 characters of text from text,
 swift test
 ```
 
-Tests use stub services and temporary folders. Some evaluation and tuning tests read (never change) `~/Downloads` and use Ollama when it is running. See [AutomatedTests-README.md](../Testing/AutomatedTests-README.md) and [EVALUATION.md](../Testing/EVALUATION.md).
+Tests use stub services and temporary folders. Some evaluation and tuning tests read (never change) `~/Downloads` and use Ollama when it is running. GitHub builds the app and runs the tests on each pull request and each push to `main`, without a real AI service. See [AutomatedTests-README.md](../Testing/AutomatedTests-README.md) and [EVALUATION.md](../Testing/EVALUATION.md).
 
 ---
 
@@ -220,6 +234,5 @@ Tests use stub services and temporary folders. Some evaluation and tuning tests 
 - API keys are not in the Keychain.
 - The text preview cannot be turned off, also for cloud services.
 - No cost estimate or rate limiting for cloud services.
-- The Ollama check waits up to 1.5 seconds on the main thread.
 - The iCloud File Browser lists nothing.
 - Folders with an unclear theme always need the user (phase 3).

@@ -1,3 +1,5 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
 <title>File Organizer Blueprint</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -59,7 +61,8 @@ section.fig { display: flex; flex-direction: column; gap: 14px; min-width: 0; sc
 .fignum { font-family: var(--mono); font-size: 13px; color: var(--accent); }
 .kind { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 7px; border-radius: 3px; background: var(--accent-soft); color: var(--accent); }
 .diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 20px; overflow-x: auto; }
-.diagram pre.mermaid { margin: 0; background: transparent; display: flex; justify-content: center; min-width: 560px; }
+.diagram pre.mermaid { margin: 0; background: transparent; display: flex; justify-content: center; width: max-content; min-width: 100%; }
+.diagram pre.mermaid svg { flex: none; }
 .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; font-size: 14px; }
 .notes div { min-width: 0; }
 .notes b { font-weight: 600; }
@@ -87,7 +90,7 @@ html { scroll-behavior: smooth; }
     <h1>File Organizer Blueprint</h1>
     <p class="lede">Design, flow and decision diagrams worked out from the Swift source. Every branch shown here matches a real <code>if</code>, <code>guard</code> or <code>switch</code> in the code. The source file for each one is listed under its figure.</p>
     <div class="meta">
-      <span class="chip">53 Swift files · ~9.9k LOC</span>
+      <span class="chip">56 Swift files · ~10.2k LOC</span>
       <span class="chip">6 categories · 36 subfolders</span>
       <span class="chip">3 AI services</span>
       <span class="chip">as of 27 December 2026</span>
@@ -104,7 +107,7 @@ html { scroll-behavior: smooth; }
     <a href="#ai-flow"><span class="n">05</span>AI organize run</a>
     <a href="#seq"><span class="n">06</span>One file, in sequence</a>
     <a href="#folder-flow"><span class="n">07</span>What happens to a folder</a>
-    <a href="#dup-flow"><span class="n">08</span>Duplicate scan</a>
+    <a href="#dup-flow"><span class="n">08</span>Duplicate scan and Trash</a>
     <span class="group">Decision trees</span>
     <a href="#dt-backend"><span class="n">09</span>Service selection</a>
     <a href="#dt-classify"><span class="n">10</span>Classify a file</a>
@@ -136,7 +139,7 @@ flowchart TB
   subgraph SVC["Organizer"]
     AIM["AIClassifierMover<br/>plan · move · undo"]
     DRY["DryRunPlanner<br/>names · clashes · copies"]
-    DUP["DuplicateFinder"]
+    DUP["DuplicateFinder<br/>DuplicateTrash"]
     ICM["iCloudFileManager<br/>stub"]
   end
   subgraph FOL["Folders"]
@@ -155,11 +158,12 @@ flowchart TB
   end
   subgraph LLM["LLMService protocol"]
     OL["OllamaLLMService<br/>localhost:11434"]
+    OST["OllamaStatus<br/>running · model installed"]
     OA["OpenAILLMService"]
     AN["AnthropicLLMService"]
   end
   subgraph STORE["Storage"]
-    PS["ProfileStore<br/>~/Documents"]
+    PS["ProfileStore<br/>Application Support"]
     LS["LabelStore<br/>your corrections"]
     FDS["FolderDecisionStore<br/>your folder choices"]
     KEYS["API keys<br/>UserDefaults"]
@@ -172,6 +176,7 @@ flowchart TB
   ICV --> ICM
   DCV --> DUP --> FSDISK
   SV --> PS & KEYS
+  AICV & SV --> OST
   AICV --> LS
   AIM --> TREE --> SYS
   TREE --> FSDISK
@@ -270,6 +275,8 @@ classDiagram
     relativePath
     action
     newRelativePath?
+    suggestedName?
+    suggestedRegion?
     reason?
   }
   class AIClassifierMover {
@@ -282,6 +289,7 @@ classDiagram
     source
     targetFolder
     relativePath
+    regionAnswer?
   }
   class MoveLog {
     createdAt
@@ -380,12 +388,13 @@ mindmap
 flowchart LR
   L([App launch]) --> CV[Sidebar]
   CV -->|AI Classification| FS["FolderSelectionView"]
-  CV -->|Duplicate Checker| DC[Pick folders → scan]
+  CV -->|Duplicate Checker| DC["Pick folders → scan<br/>show in Finder · Trash"]
   CV -->|iCloud File Browser| IC[Browser · returns empty list]
   CV -->|Settings| ST[API keys · profile · known people]
   FS --> P{Folder chosen?}
   P -->|no| ERR[Run button disabled]
   P -->|yes| AIV[Choose a service]
+  AIV -->|Undo Last Run| UNDO
   AIV -->|Dry Run| AV{Service available?}
   AV -->|no| MSG[Says what to set up]
   AV -->|yes| RV["Will Move · Needs Review<br/>Won't Move · All Files"]
@@ -408,7 +417,8 @@ flowchart TD
   D1 & D2 --> E[OrganizePlanner.plan<br/>person · region · path]
   E --> F[buildPlan<br/>name clashes · identical copies]
   F --> RV{{"Dry run list<br/>nothing moved yet"}}
-  RV -->|correct, confirm,<br/>name, folder choice| F
+  D1 & D2 -->|Stop or close| ST([Run ends · no dry run<br/>no more requests])
+  RV -->|correct, confirm, name,<br/>region, folder choice| F
   RV -->|Cancel| X([Plan discarded · disk untouched])
   RV -->|Move| AP{Source still there,<br/>folder unchanged?}
   AP -->|no| SK[skipped]
@@ -421,8 +431,8 @@ flowchart TD
   U1 -->|no| UK([Log keeps leftovers for retry])
 </pre></div>
       <div class="notes">
-        <div><b>Held items do not move.</b> Low confidence, a failed answer, a new person’s name, or a folder with an unclear theme stays under Needs Review.</div>
-        <div><b>Crash safe.</b> The log entry is written before each move. If the app quits, the next run in that folder offers <b>Undo Interrupted Run</b>.</div>
+        <div><b>Held items do not move.</b> Low confidence, a failed answer, a new person’s name, a region found only in the text, or a folder with an unclear theme stays under Needs Review.</div>
+        <div><b>Crash safe.</b> The log entry is written before each move. If the app quits, the next run in that folder offers <b>Undo Interrupted Run</b>. A finished run can be undone later with <b>Undo Last Run</b>.</div>
       </div>
       <span class="src">Models/Services/AIClassifierMover.swift · classifyAll, buildPlan, applyMoves, undo(logAt:)</span>
     </section>
@@ -515,8 +525,8 @@ flowchart TD
     </section>
 
     <section class="fig" id="dup-flow">
-      <div class="fighead"><span class="fignum">FIG 08</span><h2>Duplicate scan</h2><span class="kind">flow</span></div>
-      <p>Finds files with identical contents in one or more folders, including subfolders. Sizes are compared first, so most files are never read.</p>
+      <div class="fighead"><span class="fignum">FIG 08</span><h2>Duplicate scan and Trash</h2><span class="kind">flow</span></div>
+      <p>Finds files with identical contents in one or more folders, including subfolders. Sizes are compared first, so most files are never read. Any copy can then go to the Trash, except the last one.</p>
       <div class="diagram"><pre class="mermaid">
 flowchart TD
   A([Start scan]) --> B[List files in all chosen folders<br/>and their subfolders]
@@ -527,7 +537,10 @@ flowchart TD
   E -->|yes| G["SHA-256 of the contents<br/>read in chunks, any size"]
   G --> H{Same hash?}
   H -->|no| F
-  H -->|yes| I([Duplicate group<br/>most wasted space first])
+  H -->|yes| I[Duplicate group<br/>most wasted space first]
+  I -->|Move to Trash| J{Folder off limits, file changed,<br/>or no other identical copy left?}
+  J -->|yes| K([Kept, with the reason])
+  J -->|no| L([Moved to the macOS Trash])
 </pre></div>
       <span class="src">Models/Services/DuplicateFinder.swift, Views/DuplicateScanProgressView.swift</span>
     </section>
@@ -539,10 +552,10 @@ flowchart TD
       <p>When the sheet opens, it selects the first available service. You can choose another one. The check is repeated when you press <b>Dry Run</b>.</p>
       <div class="diagram"><pre class="mermaid">
 flowchart TD
-  A([Sheet opens]) --> B{"GET localhost:11434/api/tags<br/>HTTP 200 within 1.5 s?"}
+  A([Sheet opens]) --> B{"GET localhost:11434/api/tags<br/>answers within 1.5 s and<br/>lists the model?"}
   B -->|yes| OL[Ollama · qwen2.5:7b, temp 0.1]
   B -->|no| C{OpenAI key saved<br/>and not empty?}
-  C -->|yes| OA[OpenAI · gpt-4]
+  C -->|yes| OA[OpenAI · gpt-5.6-terra]
   C -->|no| D{Anthropic key saved<br/>and not empty?}
   D -->|yes| AN[Anthropic]
   D -->|no| NONE[Ollama stays selected]
@@ -578,7 +591,9 @@ flowchart TD
   G -->|yes| I{0 ≤ confidence ≤ 1?}
   I -->|no| H
   I -->|yes| R{"Confidence at least 70%?<br/>80% for Personal/General"}
-  R -->|yes| OK([Will Move])
+  R -->|yes| Q{"New person, or a region<br/>found only in the text?"}
+  Q -->|no| OK([Will Move])
+  Q -->|yes| ASK([Needs Review · asks you])
   R -->|no| H([Needs Review · with the reason])
 </pre></div>
       <div class="notes">
@@ -589,10 +604,11 @@ flowchart TD
 
     <section class="fig" id="dt-normalize">
       <div class="fighead"><span class="fignum">FIG 11</span><h2>LLM corrections</h2><span class="kind">decision tree</span></div>
-      <p>Before the check, the code rewrites AI answers that are known to be wrong. The rules run in order, and later rules see the earlier rewrites. If a rejected folder becomes Personal/General, confidence is capped at 45%, so the file is held.</p>
+      <p>Before the check, the code rewrites AI answers that are known to be wrong. The rules run in order, and later rules see the earlier rewrites. If a rule changes the folder, not just its spelling, confidence is capped at 65% (45% for Personal/General), so the file waits for review.</p>
       <div class="diagram"><pre class="mermaid">
 flowchart TD
-  A([LLM category/subfolder]) --> R1{category = Education?}
+  A([LLM category/subfolder]) --> R4[Fix category and subfolder<br/>casing to the taxonomy name]
+  R4 --> R1{category = Education?}
   R1 -->|yes| R1a["→ Career; subfolder kept if valid,<br/>else Job Prep or PM Courses"]
   R1 -->|no| R2
   R1a --> R2{editor plugin package?}
@@ -600,9 +616,8 @@ flowchart TD
   R2 -->|no| R3
   R2a --> R3{code, web or text extension<br/>AND Media or invalid subfolder?}
   R3 -->|yes| R3a[→ Projects/Code]
-  R3 -->|no| R4
-  R3a --> R4[Fix category and subfolder<br/>casing to the taxonomy name]
-  R4 --> R5{Career/Resumes but not<br/>a real resume filename?}
+  R3 -->|no| R5
+  R3a --> R5{Career/Resumes but not<br/>a real resume filename?}
   R5 -->|yes| R5a[→ Career/Job Prep]
   R5 -->|no| R6
   R5a --> R6{Personal/Identity without<br/>ID or passport filename?}
@@ -625,7 +640,9 @@ flowchart TD
   R12 -->|yes, code file| R12a[→ Projects/Code]
   R12 -->|yes, other| REJ([Rejected → Needs Review])
   R12 -->|no| Z
-  R12a --> Z([checked result])
+  R12a --> Z{Did a rule change the folder?}
+  Z -->|yes| ZH([Suggestion → Needs Review])
+  Z -->|no| ZOK([checked result])
 </pre></div>
       <span class="src">Models/Constants/ClassificationConstants.swift · normalizeLLMClassification</span>
     </section>
@@ -699,7 +716,13 @@ flowchart TD
   D -->|yes| E[use the known person's region]
   D -->|no| F
   E --> F{detected region ≠ home?}
-  F -->|yes| SEG[region segment = slug]
+  F -->|yes| Q{found only in the text?}
+  Q -->|no| SEG[region segment = slug]
+  Q -->|yes| FI{already in the right folder<br/>without the region?}
+  FI -->|yes| NR
+  FI -->|no| ASK{{ask the user}}
+  ASK -->|yes| SEG
+  ASK -->|no| NR
   F -->|no| NR
   SEG & NR --> G{subject ownership}
   G -->|mine or unknown| H{region segment?}
@@ -752,12 +775,15 @@ flowchart TD
         <thead><tr><th>Severity</th><th>Where</th><th>What happens</th></tr></thead>
         <tbody>
           <tr><td><span class="sev med">med</span></td><td class="num">SettingsView · API keys</td><td>Keys are saved as plain text in <code>UserDefaults</code>, not in the Keychain.</td></tr>
-          <tr><td><span class="sev med">med</span></td><td class="num">AIClassificationView · checkOllamaAvailable</td><td>A <code>DispatchSemaphore</code> waits up to 1.5 s on the main thread, which freezes the UI while the sheet opens.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">OllamaStatus</td><td><s>The check blocked the main thread for up to 1.5 s and ignored a missing model.</s> It runs in the background and looks for the model.</td></tr>
           <tr><td><span class="sev med">med</span></td><td class="num">AIClassifierMover · batch 10</td><td>Ten concurrent requests go to a local Ollama with a 120 s timeout. They queue up and can time out.</td></tr>
           <tr><td><span class="sev med">med</span></td><td class="num">FileMetadata · text preview</td><td>Up to 500 characters of text are always sent, also to cloud services. There is no switch.</td></tr>
           <tr><td><span class="sev low">low</span></td><td class="num">Prompt builder</td><td><code>preCategory</code>, <code>useExamples</code> and <code>promptVariant</code> are accepted and ignored.</td></tr>
           <tr><td><span class="sev low">low</span></td><td class="num">iCloudFileManager</td><td>It is a stub: the browser lists nothing.</td></tr>
           <tr><td><span class="sev low">low</span></td><td class="num">run_tuning_with_report.sh</td><td>Looks for a results file that <code>swift test</code> never makes, so there is no report.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">FileScanning · names</td><td><s>Several files with the same name got the same new name, so some failed to move.</s> A number is added until the name is free.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover · Stop</td><td><s>Stopping a short run still gave a dry run full of failures, and closing the window did not stop the requests.</s> Both now end the run.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">LocationResolver</td><td><s>An address in the text could file a document under the wrong region.</s> The app asks first.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">AnthropicLLMService</td><td><s>Used retired models, so every Claude request failed.</s> Now <code>claude-sonnet-5-6</code>, without <code>temperature</code>, and errors give the reason.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover</td><td><s>Files were moved without confirmation or undo.</s> Dry run, move log and undo.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">Keyword organizer</td><td><s>Moved already organized files again, and had no undo.</s> Removed on 27 December 2026.</td></tr>
@@ -768,3 +794,16 @@ flowchart TD
     </section>
   </main>
 </div>
+
+<!-- Draws the figures. Needs internet access once; without it the diagram text is shown. -->
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.0/dist/mermaid.min.js"></script>
+<script>
+  if (window.mermaid) {
+    const chosen = document.documentElement.dataset.theme;
+    const dark = chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral",
+      // Full size: wide figures scroll sideways instead of shrinking until they cannot be read.
+      flowchart: { useMaxWidth: false }, class: { useMaxWidth: false }, sequence: { useMaxWidth: false }, mindmap: { useMaxWidth: false } });
+    document.fonts.ready.then(() => mermaid.run({ querySelector: "pre.mermaid" }));
+  }
+</script>
