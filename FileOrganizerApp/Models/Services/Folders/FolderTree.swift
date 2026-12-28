@@ -51,13 +51,15 @@ struct FolderNode {
 
 enum FolderTree {
 
-    static func read(_ root: URL, structure: FilingStructure) -> FolderNode {
-        node(at: root, components: [], structure: structure)
+    static func read(_ root: URL, structure: FilingStructure, systemFolders: SystemFolders = .current) -> FolderNode {
+        if systemFolders.isOffLimits(root) { return FolderNode(url: root, path: "", kind: .protected) }
+        return node(at: root, components: [], structure: structure, systemFolders: systemFolders)
     }
 
-    private static func node(at url: URL, components: [String], structure: FilingStructure) -> FolderNode {
+    private static func node(at url: URL, components: [String], structure: FilingStructure,
+                             systemFolders: SystemFolders) -> FolderNode {
         let path = components.joined(separator: "/")
-        if !components.isEmpty && FileScanning.isProjectRoot(url) {
+        if !components.isEmpty && (systemFolders.isFixed(url) || FileScanning.isProjectRoot(url)) {
             return FolderNode(url: url, path: path, kind: .protected)
         }
         let position = structure.position(of: components)
@@ -74,7 +76,8 @@ enum FolderTree {
             if values?.isRegularFile == true && values?.isPackage != true {
                 files.append(item)
             } else if values?.isDirectory == true && values?.isPackage != true {
-                folders.append(node(at: item, components: components + [item.lastPathComponent], structure: structure))
+                folders.append(node(at: item, components: components + [item.lastPathComponent],
+                                    structure: structure, systemFolders: systemFolders))
             } else {
                 others.append(item.lastPathComponent)
             }
