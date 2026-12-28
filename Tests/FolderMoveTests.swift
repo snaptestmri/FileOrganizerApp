@@ -134,7 +134,17 @@ final class FolderMoveTests: XCTestCase {
         XCTAssertEqual(report.moveSummary, "2 folders (2 files)")
         let (results, _) = try m.applyMoves(plan)
         XCTAssertEqual(results.movedFiles, 2)
+        XCTAssertEqual(results.processedFiles, 2, "each folder in a set counts, as it does in movedFiles")
         XCTAssertTrue(exists("Projects/Assets/Zorblat 2023/a.txt") && exists("Projects/Assets/Zorblat 2024/b.txt"))
+    }
+
+    func testEveryFolderOfAChangedSetCountsAsSkipped() async throws {
+        try make("Zorblat 2023/a.txt", "Zorblat 2024/b.txt")
+        let m = mover()
+        let plan = try await m.planWithDryRun().plan
+        try make("Zorblat 2024/late.txt")
+        let (results, _) = try m.applyMoves(plan)
+        XCTAssertEqual([results.processedFiles, results.movedFiles, results.skippedFiles], [2, 0, 2])
     }
 
     // MARK: - Whose folder it is

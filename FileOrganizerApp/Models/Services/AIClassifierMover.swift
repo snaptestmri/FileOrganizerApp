@@ -523,7 +523,7 @@ class AIClassifierMover {
             let sources = item.folder?.members ?? [item.source]
             // A folder that changed since the dry run is not the one the user reviewed.
             guard sources.allSatisfy({ fm.fileExists(atPath: $0.path) }), item.folder?.isUnchanged ?? true else {
-                skipped += 1
+                skipped += sources.count
                 continue
             }
             for source in sources {
@@ -562,7 +562,8 @@ class AIClassifierMover {
         try? folderDecisions?.forgetMissingFolders(in: sourceFolder)
 
         let results = FileMoveResults(
-            processedFiles: plan.count,
+            // Like the other counts: a folder counts once, however many files it holds.
+            processedFiles: plan.reduce(0) { $0 + ($1.folder?.members.count ?? 1) },
             movedFiles: moved,
             skippedFiles: skipped,
             errorFiles: errors,

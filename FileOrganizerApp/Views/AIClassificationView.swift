@@ -176,6 +176,7 @@ struct AIClassificationView: View {
                                    onChooseFolder: chooseFolder,
                                    onAnswerPerson: { name, isPerson in answerPerson(name, isPerson) },
                                    labeledPaths: labeledPaths)
+                        .disabled(isRunning)
                     if let labelSummary {
                         HStack(spacing: 8) {
                             Text(labelSummary)
@@ -256,8 +257,8 @@ struct AIClassificationView: View {
                         .foregroundColor(.green)
                     
                     VStack(alignment: .leading, spacing: 8) {
-                        ResultRow(title: "Files Processed", value: "\(results.processedFiles)")
-                        ResultRow(title: "Files Moved", value: "\(results.movedFiles)")
+                        ResultRow(title: "Items Processed", value: "\(results.processedFiles)")
+                        ResultRow(title: "Items Moved", value: "\(results.movedFiles)")
                         ResultRow(title: "Skipped", value: "\(results.skippedFiles)")
                         ResultRow(title: "Already There (identical)", value: "\(results.duplicateFiles)")
                         ResultRow(title: "Errors", value: "\(results.errorFiles)")
@@ -331,7 +332,7 @@ struct AIClassificationView: View {
                     .disabled(classificationManager == nil)
                 }
 
-                if awaitingConfirmation {
+                if awaitingConfirmation && !isRunning {
                     Button("Cancel") {
                         cancelPlannedMoves()
                     }
@@ -637,7 +638,7 @@ struct AIClassificationView: View {
         isApplying = true
         canDismiss = false
         progress = 0
-        addActivity("Moving \(plan.count) files...", type: .info)
+        addActivity("Moving \(dryRun?.moveSummary ?? "\(plan.count) items")...", type: .info)
 
         runTask = Task.detached {
             do {
@@ -658,15 +659,15 @@ struct AIClassificationView: View {
                     self.results = results
                     self.lastLogURL = logURL
                     self.plannedMoves = []
-                    self.addActivity("Moved \(results.movedFiles) files", type: .success)
+                    self.addActivity("Moved \(results.movedFiles) items", type: .success)
                     if results.skippedFiles > 0 {
-                        self.addActivity("Skipped \(results.skippedFiles) files (no longer at their original location)", type: .warning)
+                        self.addActivity("Skipped \(results.skippedFiles) items (moved or changed since the dry run)", type: .warning)
                     }
                     if results.duplicateFiles > 0 {
-                        self.addActivity("Left \(results.duplicateFiles) files in place: an identical copy is already filed", type: .info)
+                        self.addActivity("Left \(results.duplicateFiles) items in place: an identical copy is already filed", type: .info)
                     }
                     if results.errorFiles > 0 {
-                        self.addActivity("\(results.errorFiles) files had errors", type: .error)
+                        self.addActivity("\(results.errorFiles) items had errors", type: .error)
                     }
                     if let logURL {
                         self.addActivity("Move log saved: \(logURL.lastPathComponent)", type: .info)
@@ -718,8 +719,7 @@ struct AIClassificationView: View {
             showError(message: "Could not save your choice: \(error.localizedDescription)")
             return
         }
-        isRunning = true
-        awaitingConfirmation = false   // the plan on screen is out of date until this finishes
+        isRunning = true   // the plan on screen is out of date until this finishes, so it can't be applied
         canDismiss = false
         progress = 0
         addActivity("\(row.fileName): \(choice.title.lowercased())", type: .info)
@@ -748,6 +748,7 @@ struct AIClassificationView: View {
             } catch {
                 await MainActor.run {
                     // The old plan no longer matches the saved choice, so it must not be applied.
+                    self.awaitingConfirmation = false
                     self.isRunning = false
                     self.canDismiss = true
                     self.plannedMoves = []
@@ -835,6 +836,7 @@ struct AIClassificationView: View {
     private func stopClassification() {
         runTask?.cancel()
         runTask = nil
+        awaitingConfirmation = false   // a plan stopped halfway must not be applied
         isRunning = false
         addActivity("Classification stopped by user. No files were moved.", type: .warning)
         canDismiss = true
