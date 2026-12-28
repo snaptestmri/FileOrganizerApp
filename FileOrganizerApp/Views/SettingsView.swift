@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State private var newPersonName: String = ""
     @State private var newPersonTokens: String = ""
     @State private var profileSavedMessage: String?
+    /// Nil until the first check is done.
+    @State private var ollamaStatus: OllamaStatus?
 
     var body: some View {
         ScrollView {
@@ -56,6 +58,10 @@ struct SettingsView: View {
             loadAPIKeys()
             loadProfileFields()
             AppActivation.activate()
+        }
+        .task { ollamaStatus = await OllamaStatus.check() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { ollamaStatus = await OllamaStatus.check() }
         }
         .onTapGesture {
             AppActivation.activate()
@@ -223,7 +229,7 @@ struct SettingsView: View {
             icon: "brain",
             iconColor: .green,
             title: "OpenAI (ChatGPT)",
-            subtitle: "GPT-4, GPT-3.5 Turbo models",
+            subtitle: "Uses \(OpenAILLMService.defaultModel)",
             trailing: {
                 statusBadge(isConfigured: hasExistingOpenAIKey, isTesting: openAITesting, testResult: openAITestResult)
             }
@@ -299,6 +305,13 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
 
+            if case .modelMissing? = ollamaStatus, let problem = ollamaStatus?.problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .textSelection(.enabled)
+            }
+
             Link("Install Ollama", destination: URL(string: "https://ollama.ai")!)
                 .font(.caption)
         }
@@ -306,7 +319,9 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var ollamaStatusBadge: some View {
-        if checkOllamaAvailable() {
+        if ollamaStatus == nil {
+            Text("Checking…").font(.caption).foregroundColor(.secondary)
+        } else if ollamaStatus == .ready {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundColor(.green)
@@ -318,7 +333,7 @@ struct SettingsView: View {
             HStack(spacing: 4) {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundColor(.orange)
-                Text("Not Running")
+                Text(ollamaStatus == .notRunning ? "Not Running" : "Model Missing")
                     .font(.caption)
                     .foregroundColor(.orange)
             }
@@ -568,8 +583,9 @@ struct SettingsView: View {
         
         Task {
             do {
-                let service = OpenAILLMService(apiKey: keyToTest, model: "gpt-3.5-turbo", maxTokens: 10)
-                _ = try await service.generateCompletion(prompt: "test")
+                // Same model as for filing, so success means filing works too.
+                let service = OpenAILLMService(apiKey: keyToTest)
+                _ = try await service.generateCompletion(prompt: "Reply with OK.")
                 await MainActor.run {
                     openAITesting = false
                     openAITestResult = "Success: API key is valid"
@@ -621,25 +637,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-    
-    private func checkOllamaAvailable() -> Bool {
-        let url = URL(string: "http://localhost:11434/api/tags")!
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 1.0
-        
-        var isAvailable = false
-        let semaphore = DispatchSemaphore(value: 0)
-        
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            if let httpResponse = response as? HTTPURLResponse {
-                isAvailable = httpResponse.statusCode == 200
-            }
-            semaphore.signal()
-        }.resume()
-        
-        _ = semaphore.wait(timeout: .now() + 1.5)
-        return isAvailable
     }
     
     private func showError(message: String) {

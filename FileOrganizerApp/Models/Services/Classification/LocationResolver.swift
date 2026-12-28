@@ -37,8 +37,9 @@ final class LocationResolver {
             if let match = RegionCatalog.detectRegion(in: text) {
                 if match.strength > bestStrength {
                     bestStrength = match.strength
+                    // The text repeating what the name already says does not make the name count for less.
+                    if bestSlug != match.slug { method = source }
                     bestSlug = match.slug
-                    method = source
                     signals.append("\(source.rawValue):\(match.keyword)→\(match.slug)")
                 }
             }

@@ -20,8 +20,11 @@ final class SubfolderHandlingTests: XCTestCase {
         
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         
+        // A confident answer, so files move: a folder suggested only by a rule waits for review.
+        let stub = StubLLMService.fast()
+        stub.fixedResponse = #"{"category": "Finance", "subfolder": "Bills", "confidence": 0.95, "reasoning": "stub"}"#
         classificationManager = FileClassificationManager(
-            llmService: StubLLMService.fast(),
+            llmService: stub,
             telemetryService: TelemetryService.shared,
             fallbackClassifier: FallbackClassifier(),
             promptBuilder: ClassificationPromptBuilder()

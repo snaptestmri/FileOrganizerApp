@@ -21,6 +21,35 @@ enum PhraseMatch {
         return false
     }
 
+    /// Is any of `keywords` in `text` as whole words? Like `contains`, but a plural "s" is allowed and
+    /// a number is not cut out of a longer one: "invoice" matches "Invoices", "1040" does not match "110405".
+    static func containsAny(_ keywords: [String], in text: String) -> Bool {
+        let lower = text.lowercased()
+        return keywords.contains { keyword in
+            let words = keyword.split { separators.contains($0) }.map(String.init)
+            // Cheap test first: this runs on every file name, and almost no keyword matches.
+            guard !words.isEmpty, words.allSatisfy({ lower.contains($0) }) else { return false }
+            let pattern = words.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: #"[\s_\-.,]*"#)
+            var from = text.startIndex
+            while from < text.endIndex,
+                  let match = text.range(of: pattern, options: [.regularExpression, .caseInsensitive], range: from..<text.endIndex) {
+                if isKeywordBoundary(match.lowerBound, in: text) {
+                    if isKeywordBoundary(match.upperBound, in: text) { return true }
+                    if text[match.upperBound].lowercased() == "s",
+                       isKeywordBoundary(text.index(after: match.upperBound), in: text) { return true }
+                }
+                from = text.index(after: match.lowerBound)
+            }
+            return false
+        }
+    }
+
+    private static func isKeywordBoundary(_ index: String.Index, in text: String) -> Bool {
+        guard index > text.startIndex, index < text.endIndex else { return true }
+        if text[text.index(before: index)].isNumber && text[index].isNumber { return false }
+        return isWordBoundary(index, in: text)
+    }
+
     private static let separators: Set<Character> = [" ", "_", "-", ".", ","]
 
     private static func isWordBoundary(_ index: String.Index, in text: String) -> Bool {

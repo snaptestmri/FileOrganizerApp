@@ -40,6 +40,8 @@ struct PlannedMove: Identifiable {
     var confirmed = false
     /// Set when this moves a whole folder.
     var folder: FolderMove? = nil
+    /// The user's answer about a region found only in the text. Nil when not asked or not answered.
+    var regionAnswer: Bool? = nil
 
     var fileName: String { folder?.name ?? source.lastPathComponent }
     var isCorrected: Bool { predicted != nil }
@@ -48,6 +50,10 @@ struct PlannedMove: Identifiable {
     /// A person found in the name who is not in Known People. Asked about separately,
     /// because agreeing with the folder says nothing about whose file it is.
     var suggestedName: String? { destination.subject.suggestedName }
+    /// A region to ask about before it becomes a folder. Agreeing with the whole row also answers it.
+    var suggestedRegion: String? {
+        destination.location.needsCheck && regionAnswer == nil && !confirmed ? destination.location.pathRegionSegment : nil
+    }
 }
 
 /// Record of a completed apply, written next to the organised files so the run can be undone.
@@ -72,27 +78,49 @@ struct MoveLog: Codable {
         sourceFolder.appendingPathComponent(directoryName, isDirectory: true)
     }
 
-    /// Most recent log in `sourceFolder`, if any.
-    static func latest(in sourceFolder: URL) -> URL? {
-        let dir = directory(in: sourceFolder)
-        let logs = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return logs
-            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == "json" }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-            .first
-    }
+    /// Most recent finished run in `sourceFolder` that can still be undone, if any.
+    static func latest(in sourceFolder: URL) -> URL? { newest(withExtension: "json", in: sourceFolder) }
 
-    /// Most recent log left behind by a run that never finished, if any.
-    static func interrupted(in sourceFolder: URL) -> URL? {
+    /// Most recent run that never finished and can still be undone, if any.
+    static func interrupted(in sourceFolder: URL) -> URL? { newest(withExtension: inProgressExtension, in: sourceFolder) }
+
+    private static func newest(withExtension ext: String, in sourceFolder: URL) -> URL? {
         let logs = (try? FileManager.default.contentsOfDirectory(
             at: directory(in: sourceFolder), includingPropertiesForKeys: nil)) ?? []
         return logs
-            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == inProgressExtension }
-            .max { $0.lastPathComponent < $1.lastPathComponent }
+            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == ext }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .first(where: canUndo)
+    }
+
+    /// True when at least one item in the log is still where the run put it.
+    static func canUndo(_ url: URL) -> Bool {
+        guard let log = try? load(from: url) else { return false }
+        return log.entries.contains { FileManager.default.fileExists(atPath: $0.to) }
     }
 
     /// Reads a finished log, or an in-progress one (a header line, then one line per move).
+    /// The log moves with its folder, so its paths are given for where that folder is now.
     static func load(from url: URL) throws -> MoveLog {
+        let log = try read(url)
+        let logFolder = url.deletingLastPathComponent()
+        guard logFolder.lastPathComponent == directoryName else { return log }
+        return log.relocated(to: logFolder.deletingLastPathComponent().path)
+    }
+
+    private func relocated(to root: String) -> MoveLog {
+        func plain(_ path: String) -> String { path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path }
+        let old = plain(sourceFolder)
+        guard old != plain(root) else { return self }
+        func moved(_ path: String) -> String {
+            let path = plain(path)
+            return path.hasPrefix(old + "/") ? root + path.dropFirst(old.count) : path
+        }
+        return MoveLog(createdAt: createdAt, sourceFolder: root,
+                       entries: entries.map { Entry(from: moved($0.from), to: moved($0.to)) })
+    }
+
+    private static func read(_ url: URL) throws -> MoveLog {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let data = try Data(contentsOf: url)
@@ -276,6 +304,8 @@ class AIClassifierMover {
         for bundle in folderPlan.bundles {
             try Task.checkCancellation()
             let item = await entry(for: bundle, known: knownFolders[bundle.members.map(\.path)])
+            // Stopped requests come back as failures, not as errors. They must not become a dry run.
+            try Task.checkCancellation()
             all.append(item)
             processed += 1
             progressCallback(processed, totalFiles, item.fileName, item.relativePath)
@@ -288,6 +318,7 @@ class AIClassifierMover {
             let batchEnd = min(batchStart + batchSize, fileMetadata.count)
             let batch = Array(fileMetadata[batchStart..<batchEnd])
             let classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
+            try Task.checkCancellation()
 
             for (index, (fileURL, metadata)) in batch.enumerated() {
                 processed += 1
@@ -323,9 +354,10 @@ class AIClassifierMover {
             } else {
                 (action, landing) = next.decide(source: item.source, targetFolder: item.targetFolder)
             }
-            if item.suggestedName != nil || (action.movesFile && (item.needsReview || hold != nil)) {
+            let askRegion = action.movesFile && item.suggestedRegion != nil
+            if item.suggestedName != nil || askRegion || (action.movesFile && (item.needsReview || hold != nil)) {
                 // Not moving, so it must not reserve a name in the target folder.
-                action = item.suggestedName != nil ? .needsPerson : .needsReview
+                action = item.suggestedName != nil ? .needsPerson : askRegion ? .needsRegion : .needsReview
                 landing = item.targetFolder.appendingPathComponent(item.source.lastPathComponent)
             } else {
                 planner = next
@@ -348,7 +380,8 @@ class AIClassifierMover {
                 kind: item.folder.map { $0.isSet ? .set : .folder } ?? .file,
                 fileCount: item.folder?.fileCount ?? 1,
                 folderPaths: item.folder?.paths ?? [],
-                suggestedName: item.suggestedName
+                suggestedName: item.suggestedName,
+                suggestedRegion: askRegion ? item.suggestedRegion : nil
             ))
             if action == .noChange || action.isHeld { continue }
             var move = item
@@ -375,7 +408,7 @@ class AIClassifierMover {
         let original = item.predicted ?? item.classification
         // Picking the classifier's own answer undoes the correction and confirms that answer.
         if original.category == category && original.subfolder == subfolder {
-            return confirming(entry(source: item.source, metadata: item.metadata, classification: original))
+            return confirming(entry(source: item.source, metadata: item.metadata, classification: original, regionAnswer: item.regionAnswer))
         }
         let corrected = ClassificationResult(
             category: category,
@@ -384,8 +417,16 @@ class AIClassifierMover {
             reasoning: "corrected by user (was \(original.category)/\(original.subfolder))",
             method: .user
         )
-        var updated = entry(source: item.source, metadata: item.metadata, classification: corrected)
+        var updated = entry(source: item.source, metadata: item.metadata, classification: corrected, regionAnswer: item.regionAnswer)
         updated.predicted = original
+        return updated
+    }
+
+    /// The same file, with the user's answer on whether it is from the region its text mentions.
+    func answeringRegion(_ item: PlannedMove, isRight: Bool) -> PlannedMove {
+        var updated = entry(source: item.source, metadata: item.metadata, classification: item.classification, regionAnswer: isRight)
+        updated.predicted = item.predicted
+        updated.confirmed = item.confirmed
         return updated
     }
 
@@ -476,27 +517,37 @@ class AIClassifierMover {
             if let folder = item.folder {
                 return folderEntry(folder, metadata: item.metadata, classification: item.classification, confirmed: item.confirmed)
             }
-            var updated = entry(source: item.source, metadata: item.metadata, classification: item.classification)
+            var updated = entry(source: item.source, metadata: item.metadata, classification: item.classification,
+                                regionAnswer: item.regionAnswer)
             updated.predicted = item.predicted
             updated.confirmed = item.confirmed
             return updated
         }
     }
 
-    private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult) -> PlannedMove {
-        let destination = OrganizePlanner.plan(
+    private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult,
+                       regionAnswer: Bool? = nil) -> PlannedMove {
+        var destination = OrganizePlanner.plan(
             metadata: metadata,
             classification: classification,
             profile: profile,
             knownPeople: knownPeople
         )
+        if destination.location.needsCheck, regionAnswer != true {
+            let plain = OrganizeDestination(classification: classification, subject: destination.subject,
+                                            location: destination.location.withoutRegionFolder)
+            let filed = OrganizePlanner.targetFolderURL(base: baseTargetFolder, destination: plain, profile: profile)
+            // A file already in the right folder stays there: asking on every run would help nobody.
+            if regionAnswer == false || FileScanning.isSameFolder(source.deletingLastPathComponent(), filed) { destination = plain }
+        }
         return PlannedMove(
             source: source,
             metadata: metadata,
             classification: classification,
             destination: destination,
             targetFolder: OrganizePlanner.targetFolderURL(base: baseTargetFolder, destination: destination, profile: profile),
-            relativePath: destination.relativePath(profile: profile)
+            relativePath: destination.relativePath(profile: profile),
+            regionAnswer: regionAnswer
         )
     }
 
@@ -588,7 +639,11 @@ class AIClassifierMover {
             let current = URL(fileURLWithPath: entry.to)
             let original = URL(fileURLWithPath: entry.from)
             guard fm.fileExists(atPath: current.path) else {
+                // Already back, or never moved because the run was cut short: nothing left to do.
+                if fm.fileExists(atPath: original.path) { continue }
+                // It may only be away for a while, so it stays in the log.
                 missing += 1
+                remaining.append(entry)
                 continue
             }
             guard !fm.fileExists(atPath: original.path) else {

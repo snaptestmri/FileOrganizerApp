@@ -247,23 +247,20 @@ struct ClassificationConstants {
 
     /// Interview prep, homework, PM/career guides — not an actual CV.
     static func matchesJobPrepFilename(_ fileName: String) -> Bool {
-        let name = fileName.lowercased()
-        if containsAny(name, [
+        if PhraseMatch.containsAny([
             "interview homework", "interview prep", "mock interview",
             "job prep", "job-prep", "jobprep", "career guide", "career ladder",
             "homework", "case study", "unofficial guide", "ultimate guide"
-        ]) {
+        ], in: fileName) {
             return true
         }
-        if containsAny(name, ["interview"]) { return true }
-        if containsAny(name, ["homework"]) { return true }
-        if containsAny(name, ["career"]) && containsAny(name, ["guide", "ladder", "handbook", "playbook", "primer"]) {
+        if PhraseMatch.containsAny(["interview"], in: fileName) { return true }
+        if PhraseMatch.containsAny(["homework"], in: fileName) { return true }
+        if PhraseMatch.containsAny(["career"], in: fileName) && PhraseMatch.containsAny(["guide", "ladder", "handbook", "playbook", "primer"], in: fileName) {
             return true
         }
-        let hasPM = containsAny(name, [" pm ", " pm_", "_pm_", "product manager", "product management"])
-            || name.hasPrefix("pm ")
-            || name.contains("pm career")
-        if hasPM && containsAny(name, ["guide", "ladder", "handbook", "playbook"]) {
+        let hasPM = PhraseMatch.containsAny(["pm", "product manager", "product management"], in: fileName)
+        if hasPM && PhraseMatch.containsAny(["guide", "ladder", "handbook", "playbook"], in: fileName) {
             return true
         }
         return false
@@ -273,13 +270,13 @@ struct ClassificationConstants {
     static func matchesActualResumeFilename(_ fileName: String) -> Bool {
         let name = fileName.lowercased()
         if matchesJobPrepFilename(fileName) { return false }
-        if containsAny(name, [
+        if PhraseMatch.containsAny([
             "resume guide", "resume tips", "resume writing", "how to write a resume",
             "writing a resume", "resume template", "sample resume"
-        ]) {
+        ], in: fileName) {
             return false
         }
-        if containsAny(name, ["curriculum vitae", "curriculum-vitae"]) { return true }
+        if PhraseMatch.containsAny(["curriculum vitae", "curriculum-vitae"], in: fileName) { return true }
         if matchesWordBoundary(name, words: ["resume", "cv"]) { return true }
         if name.range(of: #"\b(resume|cv)[-_.\s]"#, options: .regularExpression) != nil { return true }
         if name.range(of: #"[-_.\s](resume|cv)\b"#, options: .regularExpression) != nil { return true }
@@ -306,40 +303,29 @@ struct ClassificationConstants {
     // MARK: - Filename signals (intent detection + LLM normalization)
 
     static func matchesIdentityFilename(_ fileName: String) -> Bool {
-        let name = fileName.lowercased()
-        if containsAny(name, [
+        if PhraseMatch.containsAny([
             "aadhaar", "passport", "biometric", "vfsappointment", "vfs appointment",
             "ssn", "ss card", "driver license", "driver licence", "driving license",
             "id card", "idcard", "national id", "green card", "invitation letter"
-        ]) {
+        ], in: fileName) {
             return true
-        }
-        return matchesWordBoundary(name, words: ["passport", "aadhaar"])
-    }
-
-    static func matchesTaxFilename(_ fileName: String) -> Bool {
-        let name = fileName.lowercased()
-        if containsAny(name, [
-            "1099", "1095", "1040", "w-2", "w2", "k-1", "1099int", "taxes20",
-            "taxdoc", "tax document", "form 8949", "8949-", "irs ", "schedule a",
-            "coinbase-8949", "consolidated form", "tax relief", "tax_1099"
-        ]) {
-            return true
-        }
-        if matchesWordBoundary(name, words: ["taxes"]) { return true }
-        if matchesWordBoundary(name, words: ["tax"]) {
-            return !containsAny(name, ["syntax", "sublime", "prox"])
         }
         return false
     }
 
+    static func matchesTaxFilename(_ fileName: String) -> Bool {
+        PhraseMatch.containsAny([
+            "tax", "taxes", "1099", "1099int", "1095", "1040", "w-2", "k-1", "taxdoc", "irs",
+            "8949", "schedule a", "consolidated form"
+        ], in: fileName)
+    }
+
     static func matchesBankStatementFilename(_ fileName: String) -> Bool {
-        let name = fileName.lowercased()
-        return containsAny(name, [
+        return PhraseMatch.containsAny([
             "estmt", "e-stmt", "bank statement", "clientstatement", "client statement",
             "transactions_history", "transaction history", "pay date", "paydate",
             "transfer activity", "remitly"
-        ])
+        ], in: fileName)
     }
 
     static func matchesScreenshotFilename(_ fileName: String) -> Bool {
@@ -404,6 +390,9 @@ struct ClassificationConstants {
         }
     }
 
+    /// Under `ClassificationResult.reviewThreshold`, so a folder picked by a rule is always checked by the user.
+    static let ruleSuggestionConfidence = 0.65
+
     /// Fix common LLM mistakes (invented subfolders, wrong category for code files) before validation.
     static func normalizeLLMClassification(
         _ result: ClassificationResult,
@@ -419,6 +408,15 @@ struct ClassificationConstants {
         }
 
         var changed = false
+
+        // Case-insensitive category, then subfolder within it. First, so the rules below see valid names
+        if let match = personalDomainCategories.first(where: { $0.lowercased() == category.lowercased() }), match != category {
+            category = match
+            changed = true
+        }
+        if let match = subfolders(for: category).first(where: { $0.lowercased() == subfolder.lowercased() }) {
+            if match != subfolder { subfolder = match; changed = true }
+        }
 
         // Legacy: Education category folded into Career (subfolder names unchanged)
         if category == "Education" {
@@ -447,15 +445,6 @@ struct ClassificationConstants {
                     changed = true
                 }
             }
-        }
-
-        // Case-insensitive category, then subfolder within it
-        if let match = personalDomainCategories.first(where: { $0.lowercased() == category.lowercased() }), match != category {
-            category = match
-            changed = true
-        }
-        if let match = subfolders(for: category).first(where: { $0.lowercased() == subfolder.lowercased() }) {
-            if match != subfolder { subfolder = match; changed = true }
         }
 
         // Career guides ≠ actual CVs — Resumes only for real resume files
@@ -593,12 +582,17 @@ struct ClassificationConstants {
             changed = true
         }
 
-        // The LLM's folder was rejected and nothing better was found, so its confidence no longer applies.
-        let becameDefault = (category, subfolder) == ("Personal", "General")
-            && (result.category, result.subfolder) != ("Personal", "General")
-        let confidence = becameDefault ? min(result.confidence, 0.45) : result.confidence
-
-        if changed {
+        // The AI decides (R3). When a rule picked another folder, the rule's folder is only a suggestion, so
+        // the file waits for review. Spelling fixes and the old Education category are not another folder.
+        let sameSubfolder = subfolder.caseInsensitiveCompare(result.subfolder) == .orderedSame
+        let sameCategory = category.caseInsensitiveCompare(result.category) == .orderedSame
+            || (result.category == "Education" && category == "Career")
+        var confidence = result.confidence
+        if !(sameCategory && sameSubfolder) {
+            let toDefault = (category, subfolder) == ("Personal", "General")
+            confidence = min(confidence, toDefault ? 0.45 : ruleSuggestionConfidence)
+            reasoning += " [the AI said \(result.category)/\(result.subfolder); a rule suggests \(category)/\(subfolder)]"
+        } else if changed {
             reasoning += " [normalized to \(category)/\(subfolder)]"
         }
 

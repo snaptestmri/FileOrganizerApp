@@ -268,7 +268,7 @@ final class ClassificationEvaluationHarness {
                 return skippedResult(backend: backend)
             }
             let manager = backendConfig.makeClassificationManager(
-                llmService: OpenAILLMService(apiKey: apiKey, model: "gpt-4", maxTokens: 500)
+                llmService: OpenAILLMService(apiKey: apiKey)
             )
             let result = await manager.classifyFile(metadata)
             return makeRunResult(backend: backend, result: result, start: start, error: nil)
