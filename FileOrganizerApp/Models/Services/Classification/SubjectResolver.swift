@@ -13,104 +13,46 @@ final class SubjectResolver {
         self.knownPeople = knownPeople
     }
 
+    /// `.other` only for people in Known People. A new name found by its pattern is returned
+    /// as `suggestedName` for the user to confirm, because the patterns also match non-names.
     func resolve(_ metadata: FileMetadata) -> SubjectResolution {
-        var signals: [String] = []
         let fileName = metadata.fileName
-        let lowerName = fileName.lowercased()
-        let preview = metadata.contentPreview?.lowercased() ?? ""
+        let preview = metadata.contentPreview ?? ""
 
-        var primaryScore = 0.0
-        var otherScore = 0.0
-        var otherName: String?
-        var otherSlug: String?
-
-        // Profile tokens
-        for token in profile.profileMatchTokens() where token.count >= 3 {
-            if lowerName.contains(token) {
-                primaryScore += token.count >= 8 ? 3.0 : 2.0
-                signals.append("profile:\(token)")
-            } else if preview.contains(token) {
-                primaryScore += 1.5
-                signals.append("preview-profile:\(token)")
-            }
-        }
-
-        // Known people (explicit list)
-        for person in knownPeople {
-            var personScore = 0.0
-            for token in person.matchTokens where token.count >= 3 {
-                if lowerName.contains(token) {
-                    personScore += 2.5
-                    signals.append("known:\(token)")
-                } else if preview.contains(token) {
-                    personScore += 1.5
-                }
-            }
-            if personScore > otherScore {
-                otherScore = personScore
-                otherName = person.displayName
-                otherSlug = UserProfile.personSlug(from: person.displayName)
-            }
-        }
-
-        // LAST, FIRST — e.g. RICHARDSON, JON-PAUL
-        if let commaName = extractLastCommaFirstName(from: fileName) {
-            if !matchesProfile(commaName) {
-                let score = 4.0
-                if score > otherScore {
-                    otherScore = score
-                    otherName = commaName
-                    otherSlug = UserProfile.personSlug(from: commaName)
-                    signals.append("pattern:last,first")
-                }
-            }
-        }
-
-        // Estate: Neelmani_Singh_Estate
-        if let estateName = extractEstateName(from: lowerName) {
-            if !matchesProfile(estateName) {
-                let score = 4.0
-                if score > otherScore {
-                    otherScore = score
-                    otherName = estateName
-                    otherSlug = UserProfile.personSlug(from: estateName)
-                    signals.append("pattern:estate")
-                }
-            }
-        }
-
-        // Grievance / embedded name tokens (jon_paul, jon-paul)
-        if let embedded = extractEmbeddedPersonToken(from: lowerName) {
-            if let matched = matchKnownPerson(token: embedded) {
-                if 3.0 > otherScore {
-                    otherScore = 3.0
-                    otherName = matched.displayName
-                    otherSlug = UserProfile.personSlug(from: matched.displayName)
-                    signals.append("pattern:embedded-\(embedded)")
-                }
-            }
-        }
-
+        // A full name beats a partial match: "RICHARDSON, MARY" is not the known Jon Richardson.
+        let namePatternScore = 4.0
+        var known = bestKnownPerson(fileName: fileName, preview: preview)
+        let new = newName(in: fileName)
+        if new != nil, let score = known?.score, score < namePatternScore { known = nil }
+        let otherName = known?.person.displayName ?? new
+        let (mineScore, mineSignals) = primaryScore(fileName: fileName, preview: preview, ignoring: otherName)
         let threshold = 1.5
-        if otherScore > primaryScore + threshold, let name = otherName, let slug = otherSlug {
+
+        if let known, known.score > mineScore + threshold {
             return SubjectResolution(
                 ownership: .other,
-                primarySubjectName: name,
-                subjectSlug: slug,
-                confidence: min(0.98, 0.75 + otherScore * 0.05),
+                primarySubjectName: known.person.displayName,
+                subjectSlug: UserProfile.personSlug(from: known.person.displayName),
+                confidence: min(0.98, 0.75 + known.score * 0.05),
                 method: .rules,
-                signals: signals
+                signals: mineSignals + known.signals
             )
         }
 
-        if primaryScore > 0 {
+        var suggestion: String?
+        if known == nil, profile.enableSubjectFolders, namePatternScore > mineScore + threshold {
+            suggestion = otherName
+        }
+
+        if mineScore > 0 {
             return SubjectResolution(
                 ownership: .mine,
                 primarySubjectName: profile.fullName.nilIfEmpty,
                 subjectSlug: nil,
-                confidence: min(0.98, 0.8 + primaryScore * 0.03),
+                confidence: min(0.98, 0.8 + mineScore * 0.03),
                 method: .rules,
-                signals: signals
+                signals: mineSignals,
+                suggestedName: suggestion
             )
         }
 
@@ -120,33 +62,106 @@ final class SubjectResolver {
             subjectSlug: nil,
             confidence: 0.45,
             method: .rules,
-            signals: signals.isEmpty ? ["no-subject-signal"] : signals
+            signals: [suggestion.map { "possible-person:\($0)" } ?? "no-subject-signal"],
+            suggestedName: suggestion
         )
     }
 
     // MARK: - Private
 
-    private func matchesProfile(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return profile.profileMatchTokens().contains { lower.contains($0) && $0.count >= 4 }
-    }
-
-    private func matchKnownPerson(token: String) -> KnownPerson? {
-        knownPeople.first { person in
-            person.matchTokens.contains { token.contains($0) || $0.contains(token) }
-                || person.displayName.lowercased().contains(token)
+    /// How strongly the file points to the user. Words that are also in `otherName` do not
+    /// count: a shared surname is not a sign that the file is the user's.
+    private func primaryScore(fileName: String, preview: String, ignoring otherName: String?) -> (Double, [String]) {
+        var score = 0.0
+        var signals: [String] = []
+        for token in profile.profileMatchTokens() where token.count >= 3 {
+            if let otherName, PhraseMatch.contains(token, in: otherName) { continue }
+            if PhraseMatch.contains(token, in: fileName) {
+                score += token.count >= 8 ? 3.0 : 2.0
+                signals.append("profile:\(token)")
+            } else if PhraseMatch.contains(token, in: preview) {
+                score += 1.5
+                signals.append("preview-profile:\(token)")
+            }
         }
+        return (score, signals)
     }
 
+    private func bestKnownPerson(fileName: String, preview: String) -> (person: KnownPerson, score: Double, signals: [String])? {
+        let embedded = extractEmbeddedPersonToken(from: fileName.lowercased())
+        var best: (person: KnownPerson, score: Double, signals: [String])?
+        for person in knownPeople {
+            var score = 0.0
+            var signals: [String] = []
+            for token in person.matchTokens where token.count >= 3 {
+                if PhraseMatch.contains(token, in: fileName) {
+                    score += 2.5
+                    signals.append("known:\(token)")
+                } else if PhraseMatch.contains(token, in: preview) {
+                    score += 1.5
+                    signals.append("preview-known:\(token)")
+                }
+            }
+            if Self.nameOrders(person.displayName).contains(where: { PhraseMatch.contains($0, in: fileName) }) {
+                score = max(score, 4.0)
+                signals.append("known-name")
+            }
+            if let embedded, matches(person, token: embedded) {
+                score = max(score, 3.0)
+                signals.append("pattern:embedded-\(embedded)")
+            }
+            if score > (best?.score ?? 0) { best = (person, score, signals) }
+        }
+        return best
+    }
+
+    /// "Jamie Morgan" and "Morgan Jamie"; single words are left to the match tokens.
+    private static func nameOrders(_ displayName: String) -> [String] {
+        let words = displayName.split(separator: " ").map(String.init)
+        guard words.count >= 2, let last = words.last else { return [] }
+        return [displayName, ([last] + words.dropLast()).joined(separator: " ")]
+    }
+
+    private func matches(_ person: KnownPerson, token: String) -> Bool {
+        person.matchTokens.contains { token.contains($0) || $0.contains(token) }
+            || person.displayName.lowercased().contains(token)
+    }
+
+    /// A name from the "LAST, FIRST" or "First_Last_Estate" pattern that is not the user's
+    /// and has not been ruled out before.
+    private func newName(in fileName: String) -> String? {
+        guard let name = extractLastCommaFirstName(from: fileName) ?? extractEstateName(from: fileName.lowercased()),
+              !isPrimaryUser(name) else { return nil }
+        let ruledOut = (profile.notOtherPeople ?? []).contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        return ruledOut ? nil : name
+    }
+
+    /// First name and surname must both match, so a relative or a namesake is not taken for the user.
+    private func isPrimaryUser(_ name: String) -> Bool {
+        let full = profile.fullName.split(separator: " ").map(String.init)
+        if full.count >= 2, let first = full.first, let last = full.last {
+            return PhraseMatch.contains(last, in: name)
+                && ([first] + profile.nameAliases).contains {
+                    $0.caseInsensitiveCompare(last) != .orderedSame && PhraseMatch.contains($0, in: name)
+                }
+        }
+        return (full + profile.nameAliases).contains { PhraseMatch.contains($0, in: name) }
+    }
+
+    /// "LAST, FIRST - anything.pdf" → "First Last".
+    ///
+    /// Only when both sides look like a personal name. Titles that merely contain a comma
+    /// ("Writing Cold Emails to Get Referrals, Interviews, and Jobs") used to be read as a
+    /// person and filed under Others/<title>/Career/…, repeating the category tree.
     private func extractLastCommaFirstName(from fileName: String) -> String? {
-        let base = (fileName as NSString).deletingPathExtension
-        guard let commaRange = base.range(of: ",") else { return nil }
-        let last = String(base[..<commaRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        var first = String(base[base.index(after: commaRange.lowerBound)...])
-        if let dash = first.range(of: " -") { first = String(first[..<dash.lowerBound]) }
-        first = first.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard last.count >= 2, first.count >= 2 else { return nil }
+        var base = (fileName as NSString).deletingPathExtension
+        if let dash = base.range(of: " -") { base = String(base[..<dash.lowerBound]) }
+        let parts = base.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let last = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard last.count >= 2, first.count >= 2,
+              Self.looksLikeNamePart(last), Self.looksLikeNamePart(first) else { return nil }
         let lastWords = last.split(separator: " ").map { $0.capitalized }.joined(separator: " ")
         let firstWords = first.replacingOccurrences(of: "-", with: " ")
             .split(separator: " ")
@@ -154,6 +169,27 @@ final class SubjectResolver {
             .joined(separator: " ")
         return "\(firstWords) \(lastWords)"
     }
+
+    /// 1–3 words of letters (plus - ' .), none of them a common title or document word.
+    private static func looksLikeNamePart(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: { $0 == " " })
+        guard (1...3).contains(words.count) else { return false }
+        let allowed = CharacterSet.letters.union(CharacterSet(charactersIn: "-'."))
+        for word in words {
+            guard word.unicodeScalars.allSatisfy(allowed.contains) else { return false }
+            if notNameWords.contains(word.lowercased()) { return false }
+        }
+        return true
+    }
+
+    private static let notNameWords: Set<String> = [
+        "a", "an", "and", "or", "the", "to", "of", "for", "in", "on", "with", "by", "at", "from", "vs",
+        "final", "draft", "copy", "report", "summary", "notes", "guide", "template", "version",
+        "interview", "interviews", "job", "jobs", "resume", "letter", "invoice", "receipt", "statement",
+        "tools", "plan", "review", "update", "part", "chapter", "volume", "edition", "inc", "llc", "ltd",
+        "my", "our", "real", "tax", "taxes", "federal", "state", "city", "county", "bank", "insurance",
+        "medical", "legal", "health", "school", "home", "house", "car", "travel", "photos", "bill", "bills"
+    ]
 
     private func extractEstateName(from lowerName: String) -> String? {
         guard lowerName.contains("estate") else { return nil }
@@ -164,6 +200,7 @@ final class SubjectResolver {
         let stripped = nameParts.map {
             $0.trimmingCharacters(in: CharacterSet(charactersIn: "()"))
         }
+        guard Self.looksLikeNamePart(stripped.joined(separator: " ")) else { return nil }
         return stripped.map { $0.capitalized }.joined(separator: " ")
     }
 

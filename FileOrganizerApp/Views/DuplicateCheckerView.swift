@@ -1,8 +1,10 @@
 import SwiftUI
+import CryptoKit
 
 struct DuplicateCheckerView: View {
-    @State private var selectedFolder = ""
-    @State private var duplicates: [String: [URL]] = [:]
+    /// Several folders can be compared at once, e.g. Documents and Downloads.
+    @State private var selectedFolders: [String] = []
+    @State private var duplicates: [DuplicateGroup] = []
     @State private var showProgress = false
     
     var body: some View {
@@ -12,7 +14,7 @@ struct DuplicateCheckerView: View {
                 Text("Duplicate Checker")
                     .font(.largeTitle)
                     .fontWeight(.bold)
-                Text("Scan a folder for duplicate files by content hash.")
+                Text("Find files with identical content across one or more folders, including subfolders.")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -22,11 +24,11 @@ struct DuplicateCheckerView: View {
             // Folder Selection
             VStack(spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Selected Folder")
+                    Text(selectedFolders.count > 1 ? "Selected Folders" : "Selected Folder")
                         .font(.headline)
                         .foregroundColor(.primary)
-                    if selectedFolder.isEmpty {
-                        Text("No folder selected")
+                    if selectedFolders.isEmpty {
+                        Text("No folder selected. You can add more than one, such as Documents and Downloads.")
                             .font(.body)
                             .foregroundColor(.secondary)
                             .padding()
@@ -38,7 +40,7 @@ struct DuplicateCheckerView: View {
                                     .stroke(Color(NSColor.separatorColor), lineWidth: 1)
                             )
                     } else {
-                        Text(selectedFolder)
+                        Text(selectedFolders.joined(separator: "\n"))
                             .font(.body)
                             .foregroundColor(.secondary)
                             .padding()
@@ -54,7 +56,7 @@ struct DuplicateCheckerView: View {
                 Button(action: selectFolder) {
                     HStack {
                         Image(systemName: "folder")
-                        Text("Browse for Folder")
+                        Text(selectedFolders.isEmpty ? "Browse for Folders" : "Add Another Folder")
                     }
                     .font(.headline)
                     .foregroundColor(.white)
@@ -80,11 +82,11 @@ struct DuplicateCheckerView: View {
                     .foregroundColor(.white)
                     .padding()
                     .frame(maxWidth: .infinity)
-                    .background(selectedFolder.isEmpty ? Color.gray : Color.green)
+                    .background(selectedFolders.isEmpty ? Color.gray : Color.green)
                     .cornerRadius(10)
                 }
                 .buttonStyle(PlainButtonStyle())
-                .disabled(selectedFolder.isEmpty)
+                .disabled(selectedFolders.isEmpty)
             }
             .padding(.horizontal, 40)
             .padding(.bottom, 40)
@@ -93,7 +95,7 @@ struct DuplicateCheckerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
         .sheet(isPresented: $showProgress) {
-            DuplicateScanProgressView(folderPath: selectedFolder) { found in
+            DuplicateScanProgressView(folderPaths: selectedFolders) { found in
                 self.duplicates = found
             }
             .frame(minWidth: 500, minHeight: 600)
@@ -105,21 +107,19 @@ struct DuplicateCheckerView: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
-            selectedFolder = panel.url?.path ?? ""
+            for url in panel.urls where !selectedFolders.contains(url.path) {
+                selectedFolders.append(url.path)
+            }
         }
     }
 }
 
 extension Data {
+    /// Real SHA-256 digest as lowercase hex. Duplicate detection groups files by this value,
+    /// so it must be collision-resistant (the previous djb2-style Int hash was not).
     func sha256() -> String {
-        // Simple hash function for demo purposes
-        // In production, you'd want to use a proper cryptographic hash
-        var hash = 0
-        for byte in self {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-        }
-        return String(format: "%x", abs(hash))
+        SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined()
     }
 } 

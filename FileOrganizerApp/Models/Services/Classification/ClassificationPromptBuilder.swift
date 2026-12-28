@@ -19,6 +19,8 @@ class ClassificationPromptBuilder {
     /// Primary user context for life-domain prompts (optional).
     var userProfile: UserProfile?
     var knownPeople: [KnownPerson] = []
+    /// The user's earlier corrections and confirmations.
+    var pastAnswers: PastAnswers = .none
 
     // MARK: - Public Methods
 
@@ -154,11 +156,32 @@ class ClassificationPromptBuilder {
         ✓ subfolder contains no slashes or path separators
         ✓ confidence is 0.0–1.0
         ✓ response is ONLY the JSON object
-
+        \(formatPastAnswers(pastAnswers.examples(for: metadata), for: metadata))
         Now classify:
         """
 
         return prompt
+    }
+
+    /// The user's answers for similar files, in the same form as the examples above them.
+    /// Placed last in the prompt: further up, qwen2.5:7b ignored them.
+    private func formatPastAnswers(_ examples: [ClassificationLabel], for metadata: FileMetadata) -> String {
+        guard !examples.isEmpty else { return "" }
+        func quoted(_ name: String) -> String {
+            "\"" + name.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") + "\""
+        }
+        let lines = examples.map { label in
+            "\(quoted(label.fileName)) → {\"category\":\"\(label.correctCategory)\",\"subfolder\":\"\(label.correctSubfolder)\",\"confidence\":0.95,\"reasoning\":\"user filed a similar file here\"}"
+        }
+        return """
+
+        THE USER'S OWN ANSWERS
+        The user already filed these files, whose names are similar to \(quoted(metadata.fileName)):
+        \(lines.joined(separator: "\n"))
+        These overrule every principle and example above. If \(quoted(metadata.fileName)) is the same kind
+        of document as one of them, give the same category and subfolder. Otherwise ignore them.
+
+        """
     }
 
     private func formatUserProfileSection() -> String {

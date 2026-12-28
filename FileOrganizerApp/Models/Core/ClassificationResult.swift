@@ -2,6 +2,10 @@ import Foundation
 
 /// Classification result from LLM
 struct ClassificationResult: Codable, CustomStringConvertible {
+    /// Below this the answer is a guess: the file stays put until the user checks it.
+    /// Matches the prompt's confidence guide, where under 0.70 means "ambiguous".
+    static let reviewThreshold = 0.70
+
     let category: String
     let subfolder: String
     let confidence: Double  // 0.0 to 1.0
@@ -41,6 +45,16 @@ struct ClassificationResult: Codable, CustomStringConvertible {
         """
     }
     
+    /// Personal/General is where files go when nothing else fits, so it needs more confidence:
+    /// models give "no clear signal" answers around 0.75. The prompt's guide calls 0.80 a clear signal.
+    static let defaultFolderReviewThreshold = 0.80
+
+    var needsReview: Bool {
+        let isDefaultFolder = category == "Personal" && subfolder == "General"
+        return method != .user
+            && confidence < (isDefaultFolder ? Self.defaultFolderReviewThreshold : Self.reviewThreshold)
+    }
+
     var destinationPath: String {
         return "\(category)/\(subfolder)"
     }
@@ -52,6 +66,8 @@ struct ClassificationResult: Codable, CustomStringConvertible {
 enum ClassificationError: LocalizedError {
     case apiError(String)
     case parseError(String)
+    /// The LLM named a folder that is not in the taxonomy.
+    case unknownFolder(String)
     case unavailable(String)
     
     var errorDescription: String? {
@@ -60,6 +76,8 @@ enum ClassificationError: LocalizedError {
             return "API Error: \(message)"
         case .parseError(let message):
             return "Parse Error: \(message)"
+        case .unknownFolder(let folder):
+            return "LLM suggested \(folder), which is not a valid folder"
         case .unavailable(let message):
             return "Unavailable: \(message)"
         }

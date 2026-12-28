@@ -3,8 +3,8 @@ import AppKit
 import Foundation
 
 struct DuplicateScanProgressView: View {
-    let folderPath: String
-    let onComplete: (([String: [URL]]) -> Void)?
+    let folderPaths: [String]
+    let onComplete: (([DuplicateGroup]) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var isScanning = true
     @State private var progress = 0.0
@@ -12,7 +12,8 @@ struct DuplicateScanProgressView: View {
     @State private var processedFiles = 0
     @State private var totalFiles = 0
     @State private var activities: [ActivityLog] = []
-    @State private var duplicates: [String: [URL]] = [:]
+    @State private var duplicates: [DuplicateGroup] = []
+    @State private var cancel = CancelFlag()
     @State private var canDismiss = false
     @State private var showResults = false
     @State private var showError = false
@@ -25,7 +26,7 @@ struct DuplicateScanProgressView: View {
                     Text("Duplicate Scan Progress")
                         .font(.title)
                         .fontWeight(.bold)
-                    Text("Scanning: \(folderPath)")
+                    Text("Scanning: \(folderPaths.joined(separator: ", "))")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .lineLimit(2)
@@ -105,16 +106,16 @@ struct DuplicateScanProgressView: View {
                     Text("Scan Complete!")
                         .font(.headline)
                         .foregroundColor(.green)
-                    Text("Found \(duplicates.count) duplicate file groups.")
+                    Text(duplicates.isEmpty ? "No duplicates found." : "Found \(duplicates.count) groups of identical files (\(ByteCountFormatter.string(fromByteCount: wastedBytes, countStyle: .file)) in extra copies).")
                         .font(.subheadline)
                         .foregroundColor(.primary)
                     if !duplicates.isEmpty {
                         ScrollView {
-                            ForEach(Array(duplicates.keys.sorted()), id: \.self) { filename in
+                            ForEach(duplicates) { group in
                                 VStack(alignment: .leading) {
-                                    Text(filename)
+                                    Text("\(group.files.first?.lastPathComponent ?? "") · \(group.files.count) copies · \(ByteCountFormatter.string(fromByteCount: group.size, countStyle: .file)) each")
                                         .font(.headline)
-                                    ForEach(duplicates[filename] ?? [], id: \.self) { url in
+                                    ForEach(group.files, id: \.self) { url in
                                         Text(url.path)
                                             .font(.caption)
                                             .foregroundColor(.secondary)
@@ -136,6 +137,7 @@ struct DuplicateScanProgressView: View {
             HStack(spacing: 16) {
                 if isScanning {
                     Button("Stop") {
+                        cancel.value = true
                         isScanning = false
                         addActivity("Scan stopped by user", type: .warning)
                         canDismiss = true
@@ -162,64 +164,40 @@ struct DuplicateScanProgressView: View {
         }
     }
     
+    private var wastedBytes: Int64 {
+        duplicates.reduce(0) { $0 + $1.size * Int64($1.files.count - 1) }
+    }
+
     private func startScan() {
-        addActivity("Starting duplicate scan...", type: .info)
+        let roots = folderPaths.map { URL(fileURLWithPath: $0) }
+        let flag = cancel
+        addActivity("Scanning \(roots.count) folder(s) and their subfolders. Skipping apps and code projects.", type: .info)
         DispatchQueue.global(qos: .userInitiated).async {
-            let fileManager = FileManager.default
-            let folderURL = URL(fileURLWithPath: folderPath)
-            do {
-                let fileURLs = try fileManager.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])
-                let total = fileURLs.count
-                var fileHashes: [String: [URL]] = [:]
-                for (idx, fileURL) in fileURLs.enumerated() {
-                    if !isScanning { break }
-                    let fileName = fileURL.lastPathComponent
+            let found = DuplicateFinder.findDuplicates(
+                in: roots,
+                progress: { done, total, url in
                     DispatchQueue.main.async {
-                        self.processedFiles = idx + 1
+                        self.processedFiles = done
                         self.totalFiles = total
-                        self.progress = total > 0 ? Double(idx + 1) / Double(total) : 0.0
-                        self.currentFile = fileName
-                        self.addActivity("Scanning: \(fileName)", type: .processing)
+                        self.progress = total > 0 ? Double(done) / Double(total) : 0
+                        self.currentFile = url.lastPathComponent
                     }
-                    // Check file size before loading into memory (limit to 100MB)
-                    let maxFileSize: Int64 = 100 * 1024 * 1024 // 100MB
-                    if let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-                       let fileSize = resourceValues.fileSize,
-                       Int64(fileSize) <= maxFileSize,
-                       let data = try? Data(contentsOf: fileURL) {
-                        let hash = data.sha256()
-                        if fileHashes[hash] == nil {
-                            fileHashes[hash] = []
-                        }
-                        fileHashes[hash]?.append(fileURL)
-                    } else if let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-                              let fileSize = resourceValues.fileSize,
-                              Int64(fileSize) > maxFileSize {
-                        // Skip files larger than 100MB to avoid memory issues
-                        DispatchQueue.main.async {
-                            self.addActivity("Skipped large file: \(fileName) (\(ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file)))", type: .info)
-                        }
-                    }
-                }
-                let foundDuplicates = fileHashes.filter { $0.value.count > 1 }
-                DispatchQueue.main.async {
-                    self.duplicates = foundDuplicates
-                    self.isScanning = false
-                    self.showResults = true
-                    self.addActivity("Scan complete! Found \(foundDuplicates.count) duplicate groups.", type: .success)
-                    self.canDismiss = true
-                    self.onComplete?(foundDuplicates)
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isScanning = false
-                    self.showError(message: error.localizedDescription)
-                    self.canDismiss = true
-                }
+                },
+                isCancelled: { flag.value }
+            )
+            DispatchQueue.main.async {
+                self.duplicates = found
+                self.isScanning = false
+                self.showResults = true
+                self.canDismiss = true
+                self.addActivity(flag.value
+                    ? "Scan stopped. Showing \(found.count) groups found so far."
+                    : "Scan complete. Found \(found.count) groups of identical files.", type: .success)
+                self.onComplete?(found)
             }
         }
     }
-    
+
     private func addActivity(_ message: String, type: ActivityType) {
         let activity = ActivityLog(message: message, type: type, timestamp: Date())
         activities.append(activity)
@@ -230,3 +208,7 @@ struct DuplicateScanProgressView: View {
         showError = true
     }
 } 
+/// Shared stop signal read from the background scan.
+final class CancelFlag {
+    var value = false
+}

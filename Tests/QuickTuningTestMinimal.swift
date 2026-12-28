@@ -35,7 +35,7 @@ final class QuickTuningTestMinimal: XCTestCase {
         print(String(repeating: "=", count: 60))
 
         guard await checkOllamaAvailableSimple() else {
-            throw XCTSkip("Ollama is not available. Run: ollama serve && ollama pull llama3.2:3b")
+            throw XCTSkip("Ollama is not available. Run: ollama serve && ollama pull \(OllamaLLMService.defaultModel)")
         }
 
         let folderPath = resolvedTestFolderPath()
@@ -57,7 +57,7 @@ final class QuickTuningTestMinimal: XCTestCase {
         print("📁 Testing with \(files.count) file(s) from: \(sourceDescription)")
         print(String(repeating: "-", count: 60))
 
-        let llmService = OllamaLLMService(model: "llama3.2:3b", temperature: 0.1)
+        let llmService = OllamaLLMService(temperature: 0.1)
         let promptBuilder = ClassificationPromptBuilder()
         let manager = FileClassificationManager(
             llmService: llmService,

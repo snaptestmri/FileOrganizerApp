@@ -105,7 +105,7 @@ final class SubfolderHandlingTests: XCTestCase {
         
         let mover = AIClassifierMover(
             sourceFolder: tempDirectory,
-            classificationManager: classificationManager
+            classificationManager: classificationManager, themeJudge: OpenAllJudge()
         )
         
         var processedFiles: [String] = []
@@ -321,7 +321,7 @@ final class SubfolderHandlingTests: XCTestCase {
             block: { [self] in
                 let mover = AIClassifierMover(
                     sourceFolder: self.tempDirectory,
-                    classificationManager: self.classificationManager
+                    classificationManager: self.classificationManager, themeJudge: OpenAllJudge()
                 )
 
                 var classifications: [(FileMetadata, ClassificationResult, OrganizeDestination)] = []

@@ -449,7 +449,11 @@ struct ClassificationConstants {
             }
         }
 
-        // Case-insensitive subfolder match within category
+        // Case-insensitive category, then subfolder within it
+        if let match = personalDomainCategories.first(where: { $0.lowercased() == category.lowercased() }), match != category {
+            category = match
+            changed = true
+        }
         if let match = subfolders(for: category).first(where: { $0.lowercased() == subfolder.lowercased() }) {
             if match != subfolder { subfolder = match; changed = true }
         }
@@ -581,21 +585,18 @@ struct ClassificationConstants {
             }
         }
 
-        // Still invalid — pick a safe default for the category, or Projects/Code for unknown
-        if !subfolders(for: category).contains(subfolder) {
-            if isCodeOrWebExtension(ext) {
-                category = "Projects"
-                subfolder = "Code"
-            } else if category == "Personal" {
-                subfolder = "General"
-            } else if let fallback = subfolders(for: category).first {
-                subfolder = fallback
-            } else {
-                category = "Personal"
-                subfolder = "General"
-            }
+        // Still invalid: only code has an obvious home. Anything else is left as it is, so the
+        // caller rejects it and uses the rules instead of a made-up folder.
+        if !subfolders(for: category).contains(subfolder), isCodeOrWebExtension(ext) {
+            category = "Projects"
+            subfolder = "Code"
             changed = true
         }
+
+        // The LLM's folder was rejected and nothing better was found, so its confidence no longer applies.
+        let becameDefault = (category, subfolder) == ("Personal", "General")
+            && (result.category, result.subfolder) != ("Personal", "General")
+        let confidence = becameDefault ? min(result.confidence, 0.45) : result.confidence
 
         if changed {
             reasoning += " [normalized to \(category)/\(subfolder)]"
@@ -604,7 +605,7 @@ struct ClassificationConstants {
         return ClassificationResult(
             category: category,
             subfolder: subfolder,
-            confidence: result.confidence,
+            confidence: confidence,
             reasoning: reasoning,
             method: result.method
         )

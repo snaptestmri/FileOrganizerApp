@@ -13,7 +13,10 @@ import Foundation
 final class FailingLLMService: LLMService {
     var errorMessage: String
 
-    init(errorMessage: String = "LLM unavailable") {
+    /// Default message: rules were chosen on purpose, so there is no problem to report.
+    static let rulesOnlyMessage = "LLM unavailable"
+
+    init(errorMessage: String = FailingLLMService.rulesOnlyMessage) {
         self.errorMessage = errorMessage
     }
 

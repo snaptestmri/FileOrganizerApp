@@ -10,6 +10,9 @@ import Foundation
 // MARK: - Ollama LLM Service Implementation
 
 class OllamaLLMService: LLMService {
+    /// Model used by the app and the evaluation harness. Must be pulled first: `ollama pull qwen2.5:7b`.
+    static let defaultModel = "qwen2.5:7b"
+
     private let baseURL: URL
     private let model: String
     private let temperature: Double
@@ -17,6 +20,9 @@ class OllamaLLMService: LLMService {
     private let topK: Int
     private let timeoutInterval: TimeInterval
     private let maxRetries: Int
+    /// Sent as Ollama's `format`: the classification JSON schema by default, or "json".
+    private let responseFormat: Any
+    private let maxResponseTokens: Int
     
     // Custom URLSession with longer timeout for Ollama
     private lazy var urlSession: URLSession = {
@@ -28,12 +34,14 @@ class OllamaLLMService: LLMService {
     
     init(
         baseURL: URL? = nil,
-        model: String = "llama3.2:3b",
+        model: String = OllamaLLMService.defaultModel,
         temperature: Double = 0.1,
         topP: Double = 0.95,
         topK: Int = 40,
         timeoutInterval: TimeInterval = 120.0, // 2 minutes default (Ollama can be slow)
-        maxRetries: Int = 2
+        maxRetries: Int = 2,
+        responseFormat: Any = ClassificationSchema.jsonSchema(),
+        maxResponseTokens: Int = 300
     ) {
         guard let url = baseURL ?? URL(string: "http://localhost:11434") else {
             fatalError("Invalid Ollama base URL: http://localhost:11434")
@@ -45,30 +53,45 @@ class OllamaLLMService: LLMService {
         self.topK = topK
         self.timeoutInterval = timeoutInterval
         self.maxRetries = maxRetries
+        self.responseFormat = responseFormat
+        self.maxResponseTokens = maxResponseTokens
     }
-    
-    func generateCompletion(prompt: String) async throws -> String {
-        var requestBody: [String: Any] = [
+
+    /// The JSON body sent to /api/generate. Separate so tests can check it without a server.
+    func requestBody(prompt: String) -> [String: Any] {
+        [
             "model": model,
             "prompt": prompt,
             "stream": false,
-            "format": "json"
+            // A schema restricts the answer to valid Category/Subfolder pairs.
+            "format": responseFormat,
+            "options": [
+                "temperature": temperature,
+                "top_p": topP,
+                "top_k": topK,
+                // Room for the full JSON incl. reasoning; 200 could cut it off mid-object.
+                "num_predict": maxResponseTokens,
+            ] as [String: Any],
         ]
-        
-        let options: [String: Any] = [
-            "temperature": temperature,
-            "top_p": topP,
-            "top_k": topK,
-            "num_predict": 200
-        ]
-        requestBody["options"] = options
-        
+    }
+    
+    /// Serialized request. Key order MUST be fixed, because Ollama builds its grammar in key order:
+    /// - Unordered (plain Swift dictionaries): each schema branch listed its fields differently,
+    ///   and a model that began with "confidence" was forced into the Projects branch.
+    /// - Alphabetical (`.sortedKeys`): "reasoning" came before "subfolder", unlike the prompt's
+    ///   examples, and qwen2.5:7b looped inside "reasoning" trying to close the object.
+    /// So the answer's fields go in `ClassificationSchema.fieldOrder`, everything else sorted.
+    func requestData(prompt: String) throws -> Data {
+        try OrderedJSON.data(requestBody(prompt: prompt), keyOrder: ClassificationSchema.fieldOrder)
+    }
+
+    func generateCompletion(prompt: String) async throws -> String {
         let url = baseURL.appendingPathComponent("api/generate")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeoutInterval
-        request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+        request.httpBody = try requestData(prompt: prompt)
         
         // Retry logic for timeout errors
         var lastError: Error?

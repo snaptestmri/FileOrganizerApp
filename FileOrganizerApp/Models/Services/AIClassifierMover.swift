@@ -1,18 +1,208 @@
 import Foundation
 
-/// File mover that uses AI/LLM classification instead of keywords
+/// What a planned move carries when it is a whole folder or a numbered set.
+struct FolderMove {
+    /// One folder, or every member of a set.
+    let members: [URL]
+    /// Paths of the members within the organized folder.
+    let paths: [String]
+    let name: String
+    let fileCount: Int
+    /// Names of the files directly inside the members, used to tell whose folder it is.
+    let looseFileNames: [String]
+    /// Folder to create around the members, for names like "Disc 1".
+    let wrapper: String?
+    let theme: ThemeResult
+    /// Why it waits for the user. Nil when it may move.
+    var hold: String?
+    /// What was inside each member when it was planned, to notice later changes.
+    let contents: [[String]]
+
+    var isSet: Bool { members.count > 1 }
+    var isUnchanged: Bool { zip(members, contents).allSatisfy { FileScanning.contentPaths(of: $0) == $1 } }
+}
+
+/// One file or folder the AI run intends to move. Produced by `planMoves`, consumed by `applyMoves`.
+/// Planning never touches the disk, so the user can review the list before anything moves.
+struct PlannedMove: Identifiable {
+    let id = UUID()
+    let source: URL
+    let metadata: FileMetadata
+    let classification: ClassificationResult
+    let destination: OrganizeDestination
+    let targetFolder: URL
+    let relativePath: String
+    /// Set when identical content is already in the target folder; this file will be left where it is.
+    var existingCopy: URL? = nil
+    /// What the classifier said, when the user has since corrected `classification`.
+    var predicted: ClassificationResult? = nil
+    /// True when the user said the proposed folder is right.
+    var confirmed = false
+    /// Set when this moves a whole folder.
+    var folder: FolderMove? = nil
+
+    var fileName: String { folder?.name ?? source.lastPathComponent }
+    var isCorrected: Bool { predicted != nil }
+    /// A guess nobody has checked: listed in the dry run but never moved.
+    var needsReview: Bool { (classification.needsReview || folder?.hold != nil) && !confirmed }
+    /// A person found in the name who is not in Known People. Asked about separately,
+    /// because agreeing with the folder says nothing about whose file it is.
+    var suggestedName: String? { destination.subject.suggestedName }
+}
+
+/// Record of a completed apply, written next to the organised files so the run can be undone.
+struct MoveLog: Codable {
+    struct Entry: Codable {
+        let from: String
+        let to: String
+    }
+
+    let createdAt: Date
+    let sourceFolder: String
+    var entries: [Entry]
+
+    /// Extension of the log while a run is moving files. One still there later means the run
+    /// was cut short; it holds everything needed to undo the moves that did happen.
+    static let inProgressExtension = "jsonl"
+
+    /// Hidden folder inside the organised folder. Hidden, so recursive scans skip it.
+    static let directoryName = ".fileorganizer"
+
+    static func directory(in sourceFolder: URL) -> URL {
+        sourceFolder.appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    /// Most recent log in `sourceFolder`, if any.
+    static func latest(in sourceFolder: URL) -> URL? {
+        let dir = directory(in: sourceFolder)
+        let logs = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return logs
+            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .first
+    }
+
+    /// Most recent log left behind by a run that never finished, if any.
+    static func interrupted(in sourceFolder: URL) -> URL? {
+        let logs = (try? FileManager.default.contentsOfDirectory(
+            at: directory(in: sourceFolder), includingPropertiesForKeys: nil)) ?? []
+        return logs
+            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == inProgressExtension }
+            .max { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// Reads a finished log, or an in-progress one (a header line, then one line per move).
+    static func load(from url: URL) throws -> MoveLog {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let data = try Data(contentsOf: url)
+        guard url.pathExtension == inProgressExtension else {
+            return try decoder.decode(MoveLog.self, from: data)
+        }
+        let lines = data.split(separator: 0x0A)
+        var log = try decoder.decode(MoveLog.self, from: Data(lines.first ?? Data()))
+        // A line cut off by a crash was written before its move started, so skipping it is safe.
+        log.entries += lines.dropFirst().compactMap { try? decoder.decode(Entry.self, from: Data($0)) }
+        return log
+    }
+
+    /// Replaces the log at `url` with this one, in the format its extension calls for.
+    func save(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        // An in-progress log needs its header on a single line.
+        encoder.outputFormatting = url.pathExtension == Self.inProgressExtension ? [.sortedKeys] : [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    /// Path for this run's log.
+    func url(in sourceFolder: URL, inProgress: Bool) -> URL {
+        MoveLog.directory(in: sourceFolder)
+            .appendingPathComponent("moves-\(MoveLog.fileStamp(createdAt))")
+            .appendingPathExtension(inProgress ? Self.inProgressExtension : "json")
+    }
+
+    func write(in sourceFolder: URL) throws -> URL {
+        let dir = MoveLog.directory(in: sourceFolder)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = url(in: sourceFolder, inProgress: false)
+        try save(to: url)
+        return url
+    }
+
+    private static func fileStamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        return f.string(from: date)
+    }
+}
+
+/// Records each move on disk before it happens, so a crash partway can still be undone.
+private final class MoveJournal {
+    let url: URL
+    private let handle: FileHandle
+
+    init(for log: MoveLog, in sourceFolder: URL) throws {
+        try FileManager.default.createDirectory(at: MoveLog.directory(in: sourceFolder), withIntermediateDirectories: true)
+        url = log.url(in: sourceFolder, inProgress: true)
+        try log.save(to: url)
+        handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([0x0A]))
+    }
+
+    func willMove(_ entry: MoveLog.Entry) throws {
+        var line = try JSONEncoder().encode(entry)
+        line.append(0x0A)
+        try handle.write(contentsOf: line)
+    }
+
+    /// Swap the journal for the finished log. If that cannot be written, the journal is kept.
+    func finish(with log: MoveLog, in sourceFolder: URL) -> URL? {
+        try? handle.close()
+        guard !log.entries.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        guard let finished = try? log.write(in: sourceFolder) else { return url }
+        try? FileManager.default.removeItem(at: url)
+        return finished
+    }
+}
+
+struct UndoResults {
+    let restored: Int
+    /// Files no longer at their organised location (moved or deleted since).
+    let missing: Int
+    /// Original location is occupied by another file, so it was left where it is.
+    let conflicts: Int
+    let errors: Int
+}
+
+/// File mover that uses AI/LLM classification instead of keywords.
+///
+/// Two-step use from the UI: `planMoves` (classify only, no disk changes) → user reviews →
+/// `applyMoves` (moves files and writes a `MoveLog`) → optionally `undo(logAt:)`.
 class AIClassifierMover {
     let sourceFolder: URL
     let baseTargetFolder: URL
     let classificationManager: FileClassificationManager
-    let profile: UserProfile
-    let knownPeople: [KnownPerson]
+    private(set) var profile: UserProfile
+    private(set) var knownPeople: [KnownPerson]
+    let themeJudge: ThemeJudge
+    /// The user's saved folder choices. Nil keeps no choices.
+    let folderDecisions: FolderDecisionStore?
+    /// Folders the last `classifyAll` opened or left alone, for the dry run.
+    private(set) var folderPlan = FolderPlan()
 
     init(
         sourceFolder: URL,
         classificationManager: FileClassificationManager,
         profile: UserProfile = UserProfile(),
-        knownPeople: [KnownPerson] = []
+        knownPeople: [KnownPerson] = [],
+        themeJudge: ThemeJudge = RuleThemeJudge(),
+        folderDecisions: FolderDecisionStore? = nil
     ) {
         self.sourceFolder = sourceFolder
         self.baseTargetFolder = sourceFolder
@@ -21,155 +211,440 @@ class AIClassifierMover {
         p.syncDerivedFields()
         self.profile = p
         self.knownPeople = knownPeople
+        self.themeJudge = themeJudge
+        self.folderDecisions = folderDecisions
     }
-    
-    
-    /// Run AI classification and move files with progress tracking
+
+    private var filingStructure: FilingStructure {
+        let root = profile.othersRootFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return FilingStructure(
+            pairs: ClassificationSchema.validPairs,
+            othersRoot: root.isEmpty ? "Others" : root,
+            regions: Set(RegionCatalog.rules.map(\.slug) + knownPeople.compactMap(\.regionSlug))
+        )
+    }
+
+    // MARK: - Plan (no disk changes)
+
+    /// Classify every file and work out where it would go. Nothing is moved or created.
+    func planMoves(
+        progressCallback: @escaping (Int, Int, String, String?) -> Void,
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void
+    ) async throws -> [PlannedMove] {
+        try await planWithDryRun(progressCallback: progressCallback, classificationCallback: classificationCallback).plan
+    }
+
+    /// Dry run: classify every file and report its name, current location and proposed
+    /// location, plus the moves a real run would make. Nothing is moved or created.
+    func planWithDryRun(
+        progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
+    ) async throws -> (plan: [PlannedMove], report: DryRunReport) {
+        let files = try await classifyAll(progressCallback: progressCallback,
+                                           classificationCallback: classificationCallback)
+        return buildPlan(from: files)
+    }
+
+    /// Decide which folders stay whole, then classify each folder and each loose file.
+    /// One entry per item, including files already in place. Pass the entries of an earlier
+    /// call as `known` to keep their answers after a folder choice changes.
+    func classifyAll(
+        reusing known: [PlannedMove] = [],
+        progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
+    ) async throws -> [PlannedMove] {
+        let tree = FolderTree.read(sourceFolder, structure: filingStructure)
+        let planner = FolderPlanner(judge: themeJudge, decisions: folderDecisions?.decisions(for: sourceFolder) ?? [:])
+        let folderPlan = await planner.plan(tree)
+        self.folderPlan = folderPlan
+
+        let knownFiles = Dictionary(known.filter { $0.folder == nil }.map { ($0.source.path, $0) }, uniquingKeysWith: { $1 })
+        let knownFolders = Dictionary(known.compactMap { item in item.folder.map { ($0.paths, item) } }, uniquingKeysWith: { $1 })
+        var all: [PlannedMove] = folderPlan.looseFiles.compactMap { knownFiles[$0.path] }
+
+        var fileMetadata: [(URL, FileMetadata)] = []
+        for file in folderPlan.looseFiles where knownFiles[file.path] == nil {
+            try Task.checkCancellation()
+            if let metadata = FileMetadata.extract(from: file, includePreview: true, maxPreviewLength: 500) {
+                fileMetadata.append((file, metadata))
+            }
+        }
+
+        let totalFiles = fileMetadata.count + folderPlan.bundles.count
+        var processed = 0
+
+        for bundle in folderPlan.bundles {
+            try Task.checkCancellation()
+            let item = await entry(for: bundle, known: knownFolders[bundle.members.map(\.path)])
+            all.append(item)
+            processed += 1
+            progressCallback(processed, totalFiles, item.fileName, item.relativePath)
+            classificationCallback(item.metadata, item.classification, item.destination)
+        }
+
+        let batchSize = 10
+        for batchStart in stride(from: 0, to: fileMetadata.count, by: batchSize) {
+            try Task.checkCancellation()
+            let batchEnd = min(batchStart + batchSize, fileMetadata.count)
+            let batch = Array(fileMetadata[batchStart..<batchEnd])
+            let classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
+
+            for (index, (fileURL, metadata)) in batch.enumerated() {
+                processed += 1
+                guard index < classifications.count else {
+                    progressCallback(processed, totalFiles, fileURL.lastPathComponent, nil)
+                    continue
+                }
+                let item = entry(source: fileURL, metadata: metadata, classification: classifications[index])
+                progressCallback(processed, totalFiles, fileURL.lastPathComponent, item.relativePath)
+                classificationCallback(metadata, item.classification, item.destination)
+                all.append(item)
+            }
+        }
+        return all
+    }
+
+    /// Turn classified files into the moves a real run would make and the dry-run report.
+    /// Low-confidence files and files that may be about someone new are reported as held
+    /// and left out of the moves.
+    /// Pure apart from reading the disk to spot identical copies; nothing is changed.
+    func buildPlan(from files: [PlannedMove]) -> (plan: [PlannedMove], report: DryRunReport) {
+        var planner = DryRunPlanner(sourceFolder: sourceFolder)
+        var report = DryRunReport(sourceFolder: sourceFolder, createdAt: Date(), rows: [])
+        var plan: [PlannedMove] = []
+
+        for item in files {
+            var next = planner
+            var hold: String?
+            var action: DryRunRow.Action
+            var landing: URL
+            if let folder = item.folder {
+                (action, landing, hold) = next.decide(folder: folder, targetFolder: item.targetFolder, confirmed: item.confirmed)
+            } else {
+                (action, landing) = next.decide(source: item.source, targetFolder: item.targetFolder)
+            }
+            if item.suggestedName != nil || (action.movesFile && (item.needsReview || hold != nil)) {
+                // Not moving, so it must not reserve a name in the target folder.
+                action = item.suggestedName != nil ? .needsPerson : .needsReview
+                landing = item.targetFolder.appendingPathComponent(item.source.lastPathComponent)
+            } else {
+                planner = next
+            }
+            let c = item.classification
+            report.rows.append(DryRunRow(
+                fileName: item.fileName,
+                currentLocation: planner.relativeFolder(of: item.source.deletingLastPathComponent()),
+                proposedLocation: planner.relativeFolder(of: landing.deletingLastPathComponent()),
+                proposedName: item.folder?.isSet == true ? item.fileName : landing.lastPathComponent,
+                action: action,
+                category: c.category,
+                subfolder: c.subfolder,
+                confidence: c.confidence,
+                method: c.method.rawValue,
+                reason: item.folder.map { [hold ?? $0.hold ?? $0.theme.reason, c.reasoning].compactMap { $0 }.joined(separator: "; ") }
+                    ?? c.reasoning,
+                sourcePath: item.source.path,
+                corrected: item.isCorrected,
+                kind: item.folder.map { $0.isSet ? .set : .folder } ?? .file,
+                fileCount: item.folder?.fileCount ?? 1,
+                folderPaths: item.folder?.paths ?? [],
+                suggestedName: item.suggestedName
+            ))
+            if action == .noChange || action.isHeld { continue }
+            var move = item
+            move.existingCopy = action == .alreadyThere ? landing : nil
+            plan.append(move)
+        }
+        for (nodes, action) in [(folderPlan.opened.map { ($0.node, $0.theme.reason) }, DryRunRow.Action.opened),
+                                (folderPlan.leftInPlace.map { ($0.node, $0.reason) }, .leftInPlace)] {
+            for (node, reason) in nodes {
+                let parent = planner.relativeFolder(of: node.url.deletingLastPathComponent())
+                report.rows.append(DryRunRow(
+                    fileName: node.name, currentLocation: parent, proposedLocation: parent, proposedName: node.name,
+                    action: action, reason: reason, sourcePath: node.url.path,
+                    kind: .folder, fileCount: node.fileCount, folderPaths: [node.path]
+                ))
+            }
+        }
+        return (plan, report)
+    }
+
+    /// The same file filed under a different Category/Subfolder chosen by the user.
+    /// Keeps the classifier's original answer in `predicted` so it can be saved as a label.
+    func correcting(_ item: PlannedMove, category: String, subfolder: String) -> PlannedMove {
+        let original = item.predicted ?? item.classification
+        // Picking the classifier's own answer undoes the correction and confirms that answer.
+        if original.category == category && original.subfolder == subfolder {
+            return confirming(entry(source: item.source, metadata: item.metadata, classification: original))
+        }
+        let corrected = ClassificationResult(
+            category: category,
+            subfolder: subfolder,
+            confidence: 1.0,
+            reasoning: "corrected by user (was \(original.category)/\(original.subfolder))",
+            method: .user
+        )
+        var updated = entry(source: item.source, metadata: item.metadata, classification: corrected)
+        updated.predicted = original
+        return updated
+    }
+
+    /// The same file, approved by the user for the folder it already has.
+    func confirming(_ item: PlannedMove) -> PlannedMove {
+        var updated = item
+        updated.confirmed = true
+        return updated
+    }
+
+    /// A whole folder is classified once, from its name and a list of what is in it.
+    private func entry(for bundle: FolderBundle, known: PlannedMove?) async -> PlannedMove {
+        let title = bundle.wrapper ?? bundle.members[0].name
+        let inside = bundle.members.flatMap { $0.files.map(\.lastPathComponent) + $0.otherNames + $0.folders.map(\.name) }
+        let preview = "Folder about \(bundle.theme.themes.joined(separator: ", ")). Contains: \(inside.joined(separator: ", "))"
+        let metadata = FileMetadata.folder(named: title, preview: String(preview.prefix(500)), intent: bundle.intent)
+
+        let classification: ClassificationResult
+        if let category = bundle.decision?.category, let subfolder = bundle.decision?.subfolder,
+           ClassificationSchema.allows(category: category, subfolder: subfolder) {
+            classification = ClassificationResult(category: category, subfolder: subfolder, confidence: 1.0,
+                                                  reasoning: "you chose this folder", method: .user)
+        } else if let known, known.classification.method != .user {
+            classification = known.classification
+        } else {
+            classification = await classificationManager.classifyFile(metadata)
+        }
+
+        let looseNames = bundle.members.flatMap { $0.files.map(\.lastPathComponent) }
+        let members = bundle.members.map(\.url)
+        let contents = members.map { FileScanning.contentPaths(of: $0) }
+        return folderEntry(
+            FolderMove(members: members, paths: bundle.members.map(\.path), name: bundle.name,
+                       fileCount: bundle.fileCount, looseFileNames: looseNames, wrapper: bundle.wrapper, theme: bundle.theme,
+                       hold: contents.contains { $0 == nil } ? "Part of it could not be read" : bundle.hold,
+                       contents: contents.map { $0 ?? [] }),
+            metadata: metadata, classification: classification, confirmed: bundle.decision?.category != nil
+        )
+    }
+
+    private func folderEntry(_ folder: FolderMove, metadata: FileMetadata, classification: ClassificationResult,
+                             confirmed: Bool) -> PlannedMove {
+        let destination = OrganizePlanner.planFolder(
+            metadata: metadata, looseFileNames: folder.looseFileNames, classification: classification,
+            profile: profile, knownPeople: knownPeople
+        )
+        var target = OrganizePlanner.targetFolderURL(base: baseTargetFolder, destination: destination, profile: profile)
+        var relativePath = destination.relativePath(profile: profile)
+        if let wrapper = folder.wrapper {
+            target.appendPathComponent(wrapper)
+            relativePath += "/" + wrapper
+        }
+        return PlannedMove(
+            source: folder.members[0], metadata: metadata, classification: classification, destination: destination,
+            targetFolder: target, relativePath: relativePath, confirmed: confirmed, folder: folder
+        )
+    }
+
+    /// Save the user's choice for a folder row. Call `classifyAll(reusing:)` afterwards.
+    /// Keeping a folder together also accepts `category`/`subfolder` as its place.
+    func choose(_ choice: FolderChoice, for row: DryRunRow, category: String? = nil, subfolder: String? = nil) throws {
+        guard let folderDecisions else { return }
+        let saved = folderDecisions.decisions(for: sourceFolder)
+        let separating = row.kind == .set && choice == .sortIndividually
+        let theme = folderPlan.opened.first { [$0.node.path] == row.folderPaths }?.theme
+            ?? folderPlan.bundles.first { $0.members.map(\.path) == row.folderPaths }?.theme
+        try folderDecisions.record(row.folderPaths.map { path in
+            FolderDecision(
+                root: FolderDecisionStore.key(for: sourceFolder), path: path,
+                choice: separating ? nil : choice,
+                separate: separating || saved[path]?.separate == true,
+                category: choice == .keepTogether ? category : nil,
+                subfolder: choice == .keepTogether ? subfolder : nil,
+                testedAs: theme?.verdict
+            )
+        })
+    }
+
+    /// Work out every destination again after the profile or Known People changed.
+    /// Folders, corrections and confirmations are kept; nothing is classified again.
+    func updatingPeople(
+        in files: [PlannedMove], profile newProfile: UserProfile, knownPeople newPeople: [KnownPerson]
+    ) -> [PlannedMove] {
+        profile = newProfile
+        profile.syncDerivedFields()
+        knownPeople = newPeople
+        return files.map { item in
+            if let folder = item.folder {
+                return folderEntry(folder, metadata: item.metadata, classification: item.classification, confirmed: item.confirmed)
+            }
+            var updated = entry(source: item.source, metadata: item.metadata, classification: item.classification)
+            updated.predicted = item.predicted
+            updated.confirmed = item.confirmed
+            return updated
+        }
+    }
+
+    private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult) -> PlannedMove {
+        let destination = OrganizePlanner.plan(
+            metadata: metadata,
+            classification: classification,
+            profile: profile,
+            knownPeople: knownPeople
+        )
+        return PlannedMove(
+            source: source,
+            metadata: metadata,
+            classification: classification,
+            destination: destination,
+            targetFolder: OrganizePlanner.targetFolderURL(base: baseTargetFolder, destination: destination, profile: profile),
+            relativePath: destination.relativePath(profile: profile)
+        )
+    }
+
+    // MARK: - Apply
+
+    /// Move the planned files and record every move in a `MoveLog` so the run can be undone.
+    /// Each move is written to disk before it happens. Throws, with nothing moved, if no log can be made.
+    /// Returns the results and the log file URL (nil when nothing moved).
+    func applyMoves(
+        _ plan: [PlannedMove],
+        progressCallback: @escaping (Int, Int, String) -> Void = { _, _, _ in }
+    ) throws -> (results: FileMoveResults, logURL: URL?) {
+        let startTime = Date()
+        let fm = FileManager.default
+        var log = MoveLog(createdAt: startTime, sourceFolder: sourceFolder.path, entries: [])
+        var journal: MoveJournal?
+        var moved = 0
+        var skipped = 0
+        var errors = 0
+        var duplicates = 0
+
+        for (i, item) in plan.enumerated() {
+            progressCallback(i + 1, plan.count, item.fileName)
+            let sources = item.folder?.members ?? [item.source]
+            // A folder that changed since the dry run is not the one the user reviewed.
+            guard sources.allSatisfy({ fm.fileExists(atPath: $0.path) }), item.folder?.isUnchanged ?? true else {
+                skipped += sources.count
+                continue
+            }
+            for source in sources {
+                // Re-checked here: an earlier file in this same run may have just put identical content there.
+                let target: URL
+                switch item.folder == nil ? FileScanning.placement(of: source, in: item.targetFolder)
+                                          : FileScanning.folderPlacement(of: source, in: item.targetFolder) {
+                case .identicalExists:
+                    duplicates += 1
+                    continue
+                case .moveTo(let url):
+                    target = url
+                }
+                let record = MoveLog.Entry(from: source.path, to: target.path)
+                let activeJournal = try journal ?? MoveJournal(for: log, in: sourceFolder)
+                journal = activeJournal
+                do {
+                    try activeJournal.willMove(record)
+                    // Create the folder only now, for a file that is about to arrive.
+                    try fm.createDirectory(at: item.targetFolder, withIntermediateDirectories: true)
+                    try fm.moveItem(at: source, to: target)
+                    log.entries.append(record)
+                    moved += 1
+                    // Don't leave behind source folders this move emptied.
+                    FileScanning.removeEmptyFolders(from: source.deletingLastPathComponent(), upTo: sourceFolder)
+                } catch {
+                    errors += 1
+                    // Don't leave behind a folder made for a file that never arrived.
+                    FileScanning.removeEmptyFolders(from: item.targetFolder, upTo: sourceFolder)
+                    print("Error moving file \(item.fileName): \(error.localizedDescription)")
+                }
+            }
+        }
+
+        let logURL = journal?.finish(with: log, in: sourceFolder)
+        try? folderDecisions?.forgetMissingFolders(in: sourceFolder)
+
+        let results = FileMoveResults(
+            // Like the other counts: a folder counts once, however many files it holds.
+            processedFiles: plan.reduce(0) { $0 + ($1.folder?.members.count ?? 1) },
+            movedFiles: moved,
+            skippedFiles: skipped,
+            errorFiles: errors,
+            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime)),
+            duplicateFiles: duplicates
+        )
+        return (results, logURL)
+    }
+
+    // MARK: - Undo
+
+    /// Move every file in the log back to where it came from, newest move first.
+    /// Never overwrites: if the original location is now taken, that file is left in place.
+    @discardableResult
+    static func undo(logAt logURL: URL) throws -> UndoResults {
+        let log = try MoveLog.load(from: logURL)
+        let fm = FileManager.default
+        var restored = 0, missing = 0, conflicts = 0, errors = 0
+        var remaining: [MoveLog.Entry] = []
+
+        for entry in log.entries.reversed() {
+            let current = URL(fileURLWithPath: entry.to)
+            let original = URL(fileURLWithPath: entry.from)
+            guard fm.fileExists(atPath: current.path) else {
+                missing += 1
+                continue
+            }
+            guard !fm.fileExists(atPath: original.path) else {
+                conflicts += 1
+                remaining.append(entry)
+                continue
+            }
+            do {
+                try fm.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: current, to: original)
+                restored += 1
+                FileScanning.removeEmptyFolders(from: current.deletingLastPathComponent(), upTo: URL(fileURLWithPath: log.sourceFolder))
+            } catch {
+                errors += 1
+                remaining.append(entry)
+            }
+        }
+
+        // Keep only what could not be undone, so a second undo can retry it.
+        if remaining.isEmpty {
+            try? fm.removeItem(at: logURL)
+        } else {
+            var rest = log
+            rest.entries = remaining.reversed()
+            try? rest.save(to: logURL)
+        }
+
+        return UndoResults(restored: restored, missing: missing, conflicts: conflicts, errors: errors)
+    }
+
+    // MARK: - Plan + apply in one call
+
+    /// Classify and move without a review step. Kept for tests and scripted use;
+    /// the UI uses `planMoves` + `applyMoves` so the user confirms first.
     func runWithProgress(
         progressCallback: @escaping (Int, Int, String, String?) -> Void,
         classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void
     ) async throws -> FileMoveResults {
         let startTime = Date()
-        
-        // Get all files recursively from source folder and subfolders
-        let files = try getAllFilesRecursively(from: sourceFolder)
-        
-        let totalFiles = files.count
-        var processedFiles = 0
-        var movedFiles = 0
-        var skippedFiles = 0
-        var errorFiles = 0
-        
-        // Extract metadata for all files
-        var fileMetadata: [(URL, FileMetadata)] = []
-        for file in files {
-            if let metadata = FileMetadata.extract(from: file, includePreview: true, maxPreviewLength: 500) {
-                fileMetadata.append((file, metadata))
-            }
-        }
-        
-        // Classify files in batches
-        let batchSize = 10
-        for batchStart in stride(from: 0, to: fileMetadata.count, by: batchSize) {
-            let batchEnd = min(batchStart + batchSize, fileMetadata.count)
-            let batch = Array(fileMetadata[batchStart..<batchEnd])
-            
-            let metadataBatch = batch.map { $0.1 }
-            
-            // Classify batch using FileClassificationManager (doesn't throw)
-            let classifications = await classificationManager.classifyFiles(metadataBatch)
-            
-            // Process each file in the batch
-            for (index, (fileURL, metadata)) in batch.enumerated() {
-                guard index < classifications.count else {
-                    skippedFiles += 1
-                    processedFiles += 1
-                    let currentFileName = fileURL.lastPathComponent
-                    progressCallback(processedFiles, totalFiles, currentFileName, nil)
-                    continue
-                }
-                
-                let classification = classifications[index]
-                let destination = OrganizePlanner.plan(
-                    metadata: metadata,
-                    classification: classification,
-                    profile: profile,
-                    knownPeople: knownPeople
-                )
-                let currentFileName = fileURL.lastPathComponent
-                let relativePath = destination.relativePath(profile: profile)
-
-                processedFiles += 1
-                progressCallback(processedFiles, totalFiles, currentFileName, relativePath)
-                classificationCallback(metadata, classification, destination)
-
-                // Move file based on classification + subject + location
-                do {
-                    let targetFolder = OrganizePlanner.targetFolderURL(
-                        base: baseTargetFolder,
-                        destination: destination,
-                        profile: profile
-                    )
-                    
-                    try FileManager.default.createDirectory(
-                        at: targetFolder,
-                        withIntermediateDirectories: true
-                    )
-                    
-                    var destination = targetFolder.appendingPathComponent(currentFileName)
-                    if FileManager.default.fileExists(atPath: destination.path) {
-                        let timestamp = ISO8601DateFormatter().string(from: Date())
-                            .replacingOccurrences(of: ":", with: "-")
-                            .replacingOccurrences(of: ".", with: "-")
-                        
-                        // Safely extract file extension and name
-                        let fileExtension: String
-                        let nameWithoutExtension: String
-                        if let lastDotIndex = currentFileName.lastIndex(of: "."), lastDotIndex != currentFileName.startIndex {
-                            fileExtension = String(currentFileName[currentFileName.index(after: lastDotIndex)...])
-                            nameWithoutExtension = String(currentFileName[..<lastDotIndex])
-                        } else {
-                            fileExtension = ""
-                            nameWithoutExtension = currentFileName
-                        }
-                        
-                        if !fileExtension.isEmpty {
-                            destination = targetFolder.appendingPathComponent("\(nameWithoutExtension)_\(timestamp).\(fileExtension)")
-                        } else {
-                            destination = targetFolder.appendingPathComponent("\(nameWithoutExtension)_\(timestamp)")
-                        }
-                    }
-                    
-                    try FileManager.default.moveItem(at: fileURL, to: destination)
-                    movedFiles += 1
-                } catch {
-                    errorFiles += 1
-                    print("Error moving file \(currentFileName): \(error.localizedDescription)")
-                }
-            }
-        }
-        
-        let endTime = Date()
-        let timeInterval = endTime.timeIntervalSince(startTime)
-        let timeTaken = formatTimeInterval(timeInterval)
-        
+        let plan = try await planMoves(
+            progressCallback: progressCallback,
+            classificationCallback: classificationCallback
+        )
+        let (applied, _) = try applyMoves(plan)
         return FileMoveResults(
-            processedFiles: processedFiles,
-            movedFiles: movedFiles,
-            skippedFiles: skippedFiles,
-            errorFiles: errorFiles,
-            timeTaken: timeTaken
+            processedFiles: applied.processedFiles,
+            movedFiles: applied.movedFiles,
+            skippedFiles: applied.skippedFiles,
+            errorFiles: applied.errorFiles,
+            timeTaken: formatTimeInterval(Date().timeIntervalSince(startTime)),
+            duplicateFiles: applied.duplicateFiles
         )
     }
-    
-    /// Recursively get all files from a directory and its subdirectories
-    private func getAllFilesRecursively(from folderURL: URL) throws -> [URL] {
-        let fileManager = FileManager.default
-        var allFiles: [URL] = []
-        
-        func scanDirectory(_ url: URL) throws {
-            let contents = try fileManager.contentsOfDirectory(
-                at: url,
-                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            
-            for item in contents {
-                let resourceValues = try? item.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-                
-                if resourceValues?.isRegularFile == true {
-                    allFiles.append(item)
-                } else if resourceValues?.isDirectory == true {
-                    // Recursively scan subdirectories
-                    try scanDirectory(item)
-                }
-            }
-        }
-        
-        try scanDirectory(folderURL)
-        return allFiles
-    }
-    
+
+    // MARK: - Helpers
+
     private func formatTimeInterval(_ interval: TimeInterval) -> String {
         if interval < 1 {
             return String(format: "%.0f ms", interval * 1000)
@@ -182,4 +657,3 @@ class AIClassifierMover {
         }
     }
 }
-

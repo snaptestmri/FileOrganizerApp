@@ -12,6 +12,9 @@ struct UserProfile: Codable, Equatable {
 
     var enableSubjectFolders: Bool = true
     var othersRootFolderName: String = "Others"
+    /// Names the user said are not another person ("Boston Massachusetts"), so they are not asked again.
+    /// Optional so profiles saved before this existed still load.
+    var notOtherPeople: [String]? = nil
 
     var hasIdentity: Bool {
         let trimmed = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -101,6 +104,8 @@ struct SubjectResolution: Codable, Equatable {
     let confidence: Double
     let method: SubjectMethod
     let signals: [String]
+    /// A name in the file that is not in Known People. It gets no folder until the user confirms it.
+    var suggestedName: String? = nil
 }
 
 // MARK: - Location

@@ -43,7 +43,19 @@ class FileClassificationManager {
     
     /// Classify a file using LLM with fallback to rule-based classification
     func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
+        // The user already said where this file goes.
+        if let label = promptBuilder.pastAnswers.answer(for: metadata) {
+            return ClassificationResult(
+                category: label.correctCategory,
+                subfolder: label.correctSubfolder,
+                confidence: 1.0,
+                reasoning: "you filed this file here before",
+                method: .user
+            )
+        }
+
         let startTime = Date()
+        var llmProblem: String?
         var classificationMethod: ClassificationMethod = .llm
         var result: ClassificationResult?
         
@@ -70,6 +82,7 @@ class FileClassificationManager {
                 )
             }
         } catch {
+            llmProblem = Self.shortReason(for: error)
             // Provide more helpful error messages
             if let nsError = error as NSError? {
                 if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorTimedOut {
@@ -138,9 +151,23 @@ class FileClassificationManager {
             category: finalResult.category,
             subfolder: finalResult.subfolder,
             confidence: finalResult.confidence,
-            reasoning: finalResult.reasoning,
+            reasoning: [llmProblem, finalResult.reasoning].compactMap { $0 }.joined(separator: "; used rules: "),
             method: classificationMethod
         )
+    }
+
+    /// One line on why the LLM was not used, for the reason shown to the user.
+    /// Nil when the user chose rules only.
+    private static func shortReason(for error: Error) -> String? {
+        switch error {
+        case ClassificationError.unknownFolder:
+            return error.localizedDescription
+        case ClassificationError.parseError:
+            return "LLM answer was not usable"
+        default:
+            let message = error.localizedDescription
+            return message == FailingLLMService.rulesOnlyMessage ? nil : "LLM failed (\(message))"
+        }
     }
     
     /// Batch classify multiple files
@@ -185,7 +212,11 @@ class FileClassificationManager {
             throw ClassificationError.parseError("Failed to parse LLM response: \(response)")
         }
         
-        let normalized = ClassificationConstants.normalizeLLMClassification(
+        // Fix-up rules must not undo an answer the LLM took from the user's own corrections.
+        let followsCorrection = promptBuilder.pastAnswers.examples(for: metadata).contains {
+            $0.kind == .correction && $0.correctCategory == result.category && $0.correctSubfolder == result.subfolder
+        }
+        let normalized = followsCorrection ? result : ClassificationConstants.normalizeLLMClassification(
             result,
             metadata: metadata
         )
@@ -193,6 +224,9 @@ class FileClassificationManager {
             print("↪️ \(metadata.fileName): corrected \(result.category)/\(result.subfolder) → \(normalized.category)/\(normalized.subfolder)")
         }
 
+        guard ClassificationSchema.allows(category: normalized.category, subfolder: normalized.subfolder) else {
+            throw ClassificationError.unknownFolder("\(normalized.category)/\(normalized.subfolder)")
+        }
         guard validateClassificationResult(normalized) else {
             throw ClassificationError.parseError("Validation failed for result: \(normalized)")
         }
@@ -284,4 +318,6 @@ enum ClassificationMethod: String, Codable, Equatable {
     case llm = "llm"
     case fallback = "fallback"
     case hybrid = "hybrid"
+    /// Chosen by the user in the dry run.
+    case user = "user"
 }

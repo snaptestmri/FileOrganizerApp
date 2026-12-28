@@ -72,6 +72,12 @@ final class ProfileStore: ObservableObject {
         save()
     }
 
+    /// Remember that `name` is not another person, so files with it are not held again.
+    func ruleOutPerson(_ name: String) {
+        updateProfile { $0.notOtherPeople = ($0.notOtherPeople ?? []) + [name] }
+        save()
+    }
+
     func removeKnownPerson(at offsets: IndexSet) {
         knownPeople.remove(atOffsets: offsets)
         save()

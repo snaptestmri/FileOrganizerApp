@@ -230,6 +230,8 @@ Output: SubjectResolution
 | Estate | `Neelmani_Singh_Estate_2022` | Neelmani Singh |
 | Known token | `GSI Grievance_jon_paul` | Jon (via known list) |
 
+Patterns only suggest a name; filing under `Others/` needs a Known People match (§12.5).
+
 **Scoring (simplified):**
 
 ```text
@@ -490,6 +492,8 @@ CSV export columns: `relativePath`, `ownership`, `subjectName`, `region`.
 | **12.2** | Unknown ownership | **Mine path** — `unknown` uses the same paths as `mine`. |
 | **12.3** | Joint / household | **Mine path** — no separate `Household/` tree. |
 | **12.4** | Location / region | **Default region in Settings** (e.g. California). Region is a **folder dimension only when detected region ≠ default**. Default is **not** prefixed on every path. Non-default examples: `New-York/Finance/Taxes/`, `Others/Jon Richardson/India/Legal/…`. |
+| **12.5** | New names (2026-12-26) | **Ask first.** `Others/{person}/` is created only for people in Known People. A new name found by a filename pattern is held in the dry run as "Is this about …?". Yes adds the person; No is remembered in `UserProfile.notOtherPeople`. |
+| **12.6** | Text matching (2026-12-26) | **Whole words only** (`PhraseMatch`). State codes such as `NY` count only in capitals and in an address. |
 
 These supersede any earlier “open questions” in chat; implementation must follow §6.
 
@@ -514,7 +518,7 @@ Using profile: **Mrinal Thigale**, **California**, mixed Downloads:
 - Your W-2, Aadhaar, resume (CA/default) → `{Finance|Career|Personal}/…` — **no** `California/` prefix.
 - Foreign / other-state doc (e.g. India visa) → `{NonDefaultRegion}/{domain}/…`.
 - `RICHARDSON, JON-PAUL*`, `GSI Grievance_jon_paul*` (CA/default) → `Others/Jon Richardson/{domain}/…`.
-- `Neelmani_Singh_Estate*` → `Others/Neelmani Singh/Finance/…` unless a non-default region is detected.
+- `Neelmani_Singh_Estate*` → once confirmed as a known person (§12.5), `Others/Neelmani Singh/Finance/…` unless a non-default region is detected.
 - Life-domain taxonomy unchanged; **non-default region** and **other person** are optional prefix segments only.
 
 ---
@@ -526,3 +530,4 @@ Using profile: **Mrinal Thigale**, **California**, mixed Downloads:
 | 2026-05-21 | Initial design; §12 locked per product input |
 | 2026-05-21 | §12.4 refined: region path segment only when ≠ Settings default; §6.0 omit-default rule |
 | 2026-05-21 | **Implemented** in app: ProfileStore, SubjectResolver, LocationResolver, OrganizePathBuilder, Settings “About me”, AIClassifierMover paths |
+| 2026-12-26 | §12.5 new names are confirmed before filing; §12.6 whole-word matching |

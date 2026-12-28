@@ -74,3 +74,10 @@ extension FileMetadata {
         )
     }
 }
+
+/// Opens every folder, for tests about how single files are handled.
+struct OpenAllJudge: ThemeJudge {
+    func judge(_ question: ThemeQuestion) async -> ThemeResult {
+        ThemeResult(verdict: .differentThemes, themes: ["test"], reason: "test opens every folder")
+    }
+}
