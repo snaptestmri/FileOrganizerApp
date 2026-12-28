@@ -1,6 +1,8 @@
 # Classification Evaluation
 
-Shared harness for comparing classifiers, tuning Ollama, and measuring labeled accuracy (phases 1–3).
+Shared harness for running files through a classifier and comparing classifiers. Tuning sweeps and labeled accuracy are planned.
+
+> **Fallback here means plain rules** (`FallbackClassifier`). It is a baseline for these tools only. The app itself has no rule-based service: when the AI cannot place a file, it is held for review. Evaluation reads files and never moves them.
 
 **Design (architecture, pros/cons, alternatives):** [CLASSIFICATION_EVALUATION_DESIGN.md](../Architecture/CLASSIFICATION_EVALUATION_DESIGN.md)
 
@@ -19,7 +21,7 @@ Implementation lives under `FileOrganizerApp/Models/Services/Evaluation/`.
 ## Prerequisites
 
 - **Fallback / stub tests:** No extra setup; run in CI (`StubLLMService` lives in the test target only).
-- **Ollama tests (later phases):** `ollama serve`, model pulled, `EVAL_USE_OLLAMA=1`.
+- **Ollama comparison:** `ollama serve` and `ollama pull qwen2.5:7b`. It is skipped when Ollama is not running.
 
 ## Environment variables
 
@@ -28,12 +30,12 @@ Implementation lives under `FileOrganizerApp/Models/Services/Evaluation/`.
 | --------------------- | ----------------------------------------------------------- |
 | `EVAL_FOLDER`         | Folder to scan (`~` expanded). Alias: `QUICK_TUNING_FOLDER` |
 | `EVAL_MAX_FILES`      | Max files per run (default: 5)                              |
-| `EVAL_MODEL`          | Ollama model name (default: `llama3.2:3b`)                  |
+| `EVAL_MODEL`          | Ollama model name (default: `qwen2.5:7b`)                   |
 | `EVAL_TEMPERATURE`    | LLM temperature (default: `0.1`)                            |
-| `EVAL_USE_EXAMPLES`   | `1` / `true` / `yes` enables few-shot examples              |
-| `EVAL_PROMPT_VARIANT` | `standard`, `concise`, `detailed`, `chain_of_thought`       |
+| `EVAL_USE_EXAMPLES`   | Read, but has no effect: the prompt always has the examples |
+| `EVAL_PROMPT_VARIANT` | Read, but has no effect: there is one prompt                |
 | `EVAL_RUN_LABEL`      | Label in reports and CSV                                    |
-| `EVAL_USE_OLLAMA`     | Gate live Ollama tests (`1` / `true`) — phase 1+            |
+| `EVAL_USE_OLLAMA`     | Reserved; not used by any test yet                          |
 
 
 ## Running tests (phase 0)
@@ -52,7 +54,7 @@ EVAL_FOLDER=~/Documents EVAL_MAX_FILES=5 swift test --filter EvaluationHarnessTe
 
 ```swift
 let harness = ClassificationEvaluationHarness()
-var config = EvaluationConfig.forHarnessTests { $0.runLabel = "mock" }
+var config = EvaluationConfig.forHarnessTests { $0.runLabel = "stub" }
 
 let fileSet = try harness.discoverFiles(config: config)
 defer {
@@ -89,9 +91,9 @@ let (report, fileSet) = try await harness.evaluateDiscoveredFiles(
 
 ## Report metrics
 
-- **averageConfidence** — mean model confidence (not the same as accuracy)
+- **averageConfidence** — mean model confidence (not the same as accuracy). The app holds anything under 70% for review, or 80% for Personal/General
 - **averageDurationMs** — mean latency per file
-- **fallbackRate** — share of rows where `method == fallback`
+- **fallbackRate** — share of rows where the LLM failed and rules answered. In the app, these files would be held for review
 - **categoryDistribution** / **subfolderDistribution** — counts for tuning
 
 ## Phase 1: Compare classifiers

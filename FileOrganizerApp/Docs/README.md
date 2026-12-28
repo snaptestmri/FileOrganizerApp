@@ -13,6 +13,7 @@ FileOrganizerApp/Docs/
 └── Guides/
 
 Docs/Guides/          # Repo-level developer guides (at project root)
+Docs/diagrams/        # Diagrams as a page (at project root)
 API_KEY_CONFIGURATION.md
 ```
 
@@ -21,6 +22,8 @@ API_KEY_CONFIGURATION.md
 | Audience | Start here |
 |----------|------------|
 | **New users** | [Guides/OFFLINE_CLASSIFICATION_GUIDE.md](Guides/OFFLINE_CLASSIFICATION_GUIDE.md) |
+| **What the app must do** | [Guides/LLM_CLASSIFICATION_REQUIREMENTS.md](Guides/LLM_CLASSIFICATION_REQUIREMENTS.md) |
+| **How folders are handled** | [Architecture/FOLDER_BUNDLE_DESIGN.md](Architecture/FOLDER_BUNDLE_DESIGN.md) |
 | **Developers** | [Architecture/DESIGN_DOCUMENT.md](Architecture/DESIGN_DOCUMENT.md) |
 | **Testing / eval** | [Testing/EVALUATION.md](Testing/EVALUATION.md) |
 | **Tuning Ollama** | [Tuning/TUNING_OLLAMA_CLASSIFIER.md](Tuning/TUNING_OLLAMA_CLASSIFIER.md) |

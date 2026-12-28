@@ -1,90 +1,37 @@
-# How to Run QuickTuningTest - Quick Guide
+# Run the Tuning Test
 
-## 🚀 Easiest Way (Recommended)
-
-### Step 1: Edit Configuration
-
-Open `Tests/QuickTuningTest.swift` and change:
-
-```swift
-let testFolder = "~/Downloads"  // ← Change to your folder
-let maxFiles = 5                 // ← Adjust if needed
-```
-
-### Step 2: Run the Test
+Classifies up to 5 of your files with Ollama and prints the answers. It moves nothing.
 
 ```bash
-swift test --filter QuickTuningTest.testQuickTuning
-```
-
-**That's it!** ✅
-
----
-
-## 📋 Prerequisites
-
-Before running, make sure Ollama is set up:
-
-```bash
-# 1. Install Ollama (if not installed)
-brew install ollama
-
-# 2. Start Ollama (in one terminal)
-ollama serve
-
-# 3. Download a model (in another terminal)
-ollama pull llama3.2:1b
-```
-
----
-
-## 🎯 What It Does
-
-1. **Compares Configurations** - Tests multiple classifier settings
-2. **Tests Best Configuration** - Runs with recommended settings
-3. **Provides Analysis** - Shows recommendations and statistics
-
-## 📊 Example Output
-
-```
-📊 TEST 1: Comparing Configurations
-============================================================
-
-Configuration                    Avg Conf    Avg Time       Files
-------------------------------------------------------------
-Default                             82.50%        342ms           5
-With Examples                       87.30%        398ms           5
-...
-
-💡 Recommendations:
-   ✅ Best Confidence: With Examples (87.3%)
-   ⚡ Fastest: Default (342ms avg)
-```
-
----
-
-## 🔧 Troubleshooting
-
-### "Ollama is not available"
-```bash
-# Check if running
-curl http://localhost:11434/api/tags
-
-# Start if not
 ollama serve
 ```
 
-### "Folder does not exist"
-- Use absolute path: `"/Users/yourname/Documents"`
-- Or use: `"~/Documents"`
+In another terminal, from the project root:
 
-### "No files found"
-- Check folder has files
-- Try a different folder
+```bash
+QUICK_TUNING_FOLDER=~/Downloads swift test --filter QuickTuningTestMinimal.testQuickTuningSimple
+```
 
----
+Without `QUICK_TUNING_FOLDER` it uses `~/Downloads`. If the folder has no files, it makes sample files. To test more files, change `maxFiles` in [QuickTuningTestMinimal.swift](../../../Tests/QuickTuningTestMinimal.swift).
 
-## 📚 More Info
+## Output
 
-See `HOW_TO_RUN_TUNING_TESTS.md` for detailed instructions.
+```
+   Taxes2025.pdf
+      → Finance/Taxes
+      Method: llm
+      Confidence: 0.95
+      Time: …ms
+      Reasoning: 'taxes' keyword → Finance/Taxes
+```
 
+`Method: fallback` means Ollama failed for that file and plain rules answered. In the app, that file would be held for review.
+
+## Problems
+
+| Message | Fix |
+|---|---|
+| Ollama is not available (test skipped) | `ollama serve`, then `ollama pull qwen2.5:7b` |
+| Test folder does not exist (test skipped) | Check the path |
+
+To compare models or services see [TUNING_TEST_GUIDE.md](TUNING_TEST_GUIDE.md).

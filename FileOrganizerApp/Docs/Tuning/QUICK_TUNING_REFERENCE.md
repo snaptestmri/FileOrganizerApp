@@ -1,214 +1,43 @@
 # Quick Tuning Reference
 
-## 🚀 Quick Start: Tuning Ollama LLM Service
+## Current settings
 
-> **Note:** This guide has been updated for the new architecture using `OllamaLLMService` with `FileClassificationManager`.
+| Setting | Value | Where |
+|---|---|---|
+| Model | `qwen2.5:7b` | `OllamaLLMService.defaultModel` |
+| Temperature | 0.1 | `OllamaLLMService.init` |
+| Top P | 0.95 | same |
+| Top K | 40 | same |
+| Longest answer | 300 tokens | same |
+| Timeout | 120 s, up to 2 retries | same |
+| Answer format | JSON schema with the allowed folders | `ClassificationSchema` |
+| Review below | 70%, or 80% for Personal/General | `ClassificationResult` |
+| Text preview | 500 characters | `AIClassifierMover.classifyAll` |
+| Files at a time | 10 | same |
 
-### Basic Usage (Default Settings)
+## Try another setting without changing code
 
-```swift
-let llmService = OllamaLLMService()
-// Uses: llama3.2:3b, temperature: 0.1, topP: 0.95, topK: 40
-
-let manager = FileClassificationManager(
-    llmService: llmService,
-    telemetryService: TelemetryService.shared,
-    fallbackClassifier: FallbackClassifier(),
-    promptBuilder: ClassificationPromptBuilder()
-)
+```bash
+EVAL_MODEL=llama3.1:8b EVAL_TEMPERATURE=0.2 EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompareAll
 ```
 
-### Enable Few-Shot Examples
-
-**Why:** Improves accuracy by showing the model examples of good classifications.
+## In code
 
 ```swift
-let promptBuilder = ClassificationPromptBuilder()
-promptBuilder.useExamples = true
-
-let manager = FileClassificationManager(
-    llmService: OllamaLLMService(),
-    telemetryService: TelemetryService.shared,
-    fallbackClassifier: FallbackClassifier(),
-    promptBuilder: promptBuilder
-)
+let service = OllamaLLMService(model: "llama3.1:8b", temperature: 0.2)
+let manager = FileClassificationManager(llmService: service)
 ```
 
-### Change Model
+## Which knob
 
-**For Better Accuracy:**
-```swift
-let llmService = OllamaLLMService(model: "mistral:7b")
-```
+| Problem | Try first |
+|---|---|
+| One kind of file goes wrong | Correct it in the dry run; then a principle or example in the prompt |
+| Same wrong answer despite the prompt | A rule in `normalizeLLMClassification`, with a test |
+| Many files held with "LLM failed" | Is the model pulled? Is it timing out? |
+| Too slow | A smaller model, or fewer files at a time |
+| Answers vary between runs | Lower temperature |
 
-**For Faster Speed:**
-```swift
-let llmService = OllamaLLMService(model: "llama3.2:1b")
-```
+`useExamples` and `promptVariant` currently change nothing.
 
-**For Balanced:**
-```swift
-let llmService = OllamaLLMService(model: "llama3.2:3b")
-```
-
-### Adjust Temperature
-
-**For More Consistent Results (Recommended):**
-```swift
-let llmService = OllamaLLMService(temperature: 0.1)
-```
-
-**For Slightly More Variation:**
-```swift
-let llmService = OllamaLLMService(temperature: 0.3)
-```
-
-### Full Customization
-
-```swift
-let llmService = OllamaLLMService(
-    model: "mistral:7b",           // Better accuracy model
-    temperature: 0.2,              // Consistent results
-    topP: 0.9,                     // Nucleus sampling
-    topK: 40                       // Top-k sampling
-)
-
-let promptBuilder = ClassificationPromptBuilder()
-promptBuilder.useExamples = true
-
-let manager = FileClassificationManager(
-    llmService: llmService,
-    telemetryService: TelemetryService.shared,
-    fallbackClassifier: FallbackClassifier(),
-    promptBuilder: promptBuilder
-)
-```
-
----
-
-## 📊 Model Comparison
-
-| Model | Size | Speed | Accuracy | Best For |
-|-------|------|-------|----------|----------|
-| `llama3.2:1b` | 1.3GB | ⚡⚡⚡ | ⭐⭐ | Quick testing |
-| `llama3.2:3b` | 2.0GB | ⚡⚡ | ⭐⭐⭐ | Balanced use |
-| `mistral:7b` | 4.1GB | ⚡ | ⭐⭐⭐⭐ | Production |
-
----
-
-## 🎯 Recommended Configurations
-
-### For Testing
-```swift
-let llmService = OllamaLLMService(
-    model: "llama3.2:1b",
-    temperature: 0.2
-)
-let promptBuilder = ClassificationPromptBuilder()
-promptBuilder.useExamples = false
-```
-
-### For Production
-```swift
-let llmService = OllamaLLMService(
-    model: "mistral:7b",
-    temperature: 0.2
-)
-let promptBuilder = ClassificationPromptBuilder()
-promptBuilder.useExamples = true
-```
-
-### For Maximum Accuracy
-```swift
-let llmService = OllamaLLMService(
-    model: "llama3.1:8b",
-    temperature: 0.1
-)
-let promptBuilder = ClassificationPromptBuilder()
-promptBuilder.useExamples = true
-```
-
----
-
-## 🔧 Parameter Guide
-
-### Temperature
-- **0.0-0.2**: Very consistent, deterministic
-- **0.2-0.4**: Balanced (recommended)
-- **0.4-0.7**: More variation, creative
-
-### Top P
-- **0.9**: Recommended (nucleus sampling)
-- **0.95**: More diverse
-- **0.85**: More focused
-
-### Top K
-- **40**: Recommended
-- **50**: More options
-- **30**: More focused
-
-### Use Examples
-- **true**: Better accuracy, longer prompts
-- **false**: Faster, shorter prompts
-
----
-
-## 📝 Example: Testing Different Configurations
-
-```swift
-// Test 1: Default
-let classifier1 = OllamaClassifier()
-let result1 = try await classifier1.classify(metadata: metadata)
-
-// Test 2: With examples
-let classifier2 = OllamaClassifier(useExamples: true)
-let result2 = try await classifier2.classify(metadata: metadata)
-
-// Test 3: Better model
-let classifier3 = OllamaClassifier(model: "mistral:7b", useExamples: true)
-let result3 = try await classifier3.classify(metadata: metadata)
-
-// Compare results
-print("Default: \(result1.category)/\(result1.subfolder) (confidence: \(result1.confidence))")
-print("With Examples: \(result2.category)/\(result2.subfolder) (confidence: \(result2.confidence))")
-print("Better Model: \(result3.category)/\(result3.subfolder) (confidence: \(result3.confidence))")
-```
-
----
-
-## 🎓 What Changed?
-
-### Before
-```swift
-let classifier = OllamaClassifier()
-// Only model could be changed
-```
-
-### After
-```swift
-let classifier = OllamaClassifier(
-    model: "mistral:7b",      // Choose model
-    temperature: 0.2,         // Control randomness
-    topP: 0.9,                // Nucleus sampling
-    topK: 40,                 // Top-k sampling
-    useExamples: true         // Enable few-shot examples
-)
-```
-
-**All parameters have defaults**, so existing code continues to work!
-
----
-
-## 📚 Full Documentation
-
-See `TUNING_OLLAMA_CLASSIFIER.md` for:
-- Detailed prompt engineering
-- Advanced techniques
-- Performance optimization
-- Testing strategies
-- Monitoring & metrics
-
----
-
-**Last Updated:** 2024-12-20
-
+More: [TUNING_OLLAMA_CLASSIFIER.md](TUNING_OLLAMA_CLASSIFIER.md) · [TUNING_TEST_GUIDE.md](TUNING_TEST_GUIDE.md)

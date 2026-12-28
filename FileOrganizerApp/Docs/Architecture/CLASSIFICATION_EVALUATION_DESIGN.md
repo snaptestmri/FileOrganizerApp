@@ -1,7 +1,7 @@
 # Classification Evaluation — Design Document
 
 **Status:** Implemented (Phase 0, Phase 1) · Planned (Phase 2 tuning, Phase 3 accuracy)  
-**Last updated:** 2026-06-03  
+**Last updated:** 2026-12-27  
 **Operational guide:** [Testing/EVALUATION.md](../Testing/EVALUATION.md)
 
 ---
@@ -27,10 +27,10 @@
 
 ### Problem
 
-The app supports multiple classification paths (`OllamaLLMService`, `OpenAILLMService`, `FailingLLMService`, `FallbackClassifier` via `FileClassificationManager`), but there was no **repeatable, comparable** way to:
+The app supports several AI services, but there was no **repeatable, comparable** way to:
 
-- Run the same files through each backend
-- Measure latency, confidence, and fallback usage
+- Run the same files through each service, and through plain rules as a baseline
+- Measure latency, confidence, and how often the AI fails
 - Spot disagreements before changing prompts or shipping tuning changes
 - Automate evaluation in CI without manual app runs
 
@@ -40,7 +40,7 @@ The app supports multiple classification paths (`OllamaLLMService`, `OpenAILLMSe
 |------|-------------------|
 | Single entry point for eval runs | `ClassificationEvaluationHarness` |
 | Reproducible config | `EvaluationConfig` + env vars |
-| CI without Ollama/OpenAI | Mock + Fallback always available; others auto-skipped |
+| CI without Ollama/OpenAI | Fallback always available; others auto-skipped |
 | Real-folder evaluation | `EVAL_FOLDER` / `forHarnessTests()` → `~/Downloads` default |
 | Side-by-side comparison | `compareClassifiers()` + `ClassifierComparisonReport` |
 | Export for analysis | CSV / JSON / console report |
@@ -78,6 +78,8 @@ The app supports multiple classification paths (`OllamaLLMService`, `OpenAILLMSe
 
 Evaluation sits **beside** production classification: it reuses `FileClassificationManager`, `FileMetadata`, and LLM services but does not change app UI flows.
 
+**One difference from the app:** `FallbackClassifier` (rules) is used here, as a baseline and when the LLM fails. The app has no rule-based service since 2026-12-27; it holds such files for review (`useFallbackOnFailure = false`).
+
 ```mermaid
 flowchart TB
   subgraph inputs [Inputs]
@@ -112,10 +114,10 @@ flowchart TB
 
 ### Design principles
 
-1. **Reuse production code** — Same manager, prompt builder, and normalization as the app.
+1. **Reuse production code** — Same manager, prompt builder, and normalization as the app. The profile, known people and earlier answers are not included.
 2. **Tests orchestrate, library executes** — XCTest calls the harness; business logic lives in the app target.
 3. **Graceful degradation** — Missing Ollama/OpenAI skips backends instead of failing the whole run.
-4. **Deterministic CI baseline** — Mock + Fallback always runnable; real LLMs optional.
+4. **Deterministic CI baseline** — Fallback always runnable; real LLMs optional.
 
 ---
 
@@ -123,7 +125,7 @@ flowchart TB
 
 ### `EvaluationConfig`
 
-Holds folder path, `maxFiles`, Ollama model/temperature, `useExamples`, `promptVariant`, and `runLabel`.
+Holds folder path, `maxFiles`, Ollama model/temperature, `useExamples`, `promptVariant`, and `runLabel`. `useExamples` and `promptVariant` are passed on but currently have no effect: the prompt always contains the examples and has one form.
 
 | API | Purpose |
 |-----|---------|
@@ -165,7 +167,6 @@ One row per file with **multiple** `ClassifierRunResult` entries (one per backen
 
 | Backend | Implementation path | Availability |
 |---------|---------------------|--------------|
-| `mock` | `FileClassificationManager` + `MockLLMService` (delay 0) | Always |
 | `fallback` | `FallbackClassifier.classify` | Always |
 | `ollama` | Manager + `OllamaLLMService` from config | `isOllamaAvailable()` |
 | `openai` | Manager + `OpenAILLMService` | API key present |
@@ -211,7 +212,7 @@ sequenceDiagram
     loop Each backend
       alt fallback
         Harness->>Harness: FallbackClassifier.classify
-      else mock / ollama / openai
+      else ollama / openai
         Harness->>Harness: FileClassificationManager + LLM
       end
     end
@@ -232,8 +233,8 @@ A row **agrees** when every backend that actually ran (no `error`, not `skipped`
 
 | Situation | `allAgree` |
 |-----------|------------|
-| Mock and Fallback both → `Personal/General` | true |
-| Mock → `Media/Photos`, Ollama → `Career/Books` | false |
+| Fallback and Ollama both → `Personal/General` | true |
+| Fallback → `Media/Photos`, Ollama → `Career/Books` | false |
 | Only one backend ran successfully | true (trivial) |
 | Metadata extraction failed | false paths; compared as empty/errors |
 
@@ -243,9 +244,9 @@ A row **agrees** when every backend that actually ran (no `error`, not `skipped`
 
 Skipped backends are listed in `backendsSkipped` and are **not** included in agreement logic for that run. OpenAI is off by default in most tests (`includeOpenAI: false`) to avoid CI cost and network flakiness.
 
-### Why Mock is included
+### No mock backend
 
-Mock is useful for **fast regression** and CI, but its prompt-substring heuristics often disagree with Ollama on real PDFs (e.g. few-shot examples in prompts trigger `.jpg` paths). Treat Mock as a **pipeline smoke test**, not a quality benchmark.
+An early version also compared a mock LLM. It was dropped, because its made-up answers disagreed with real ones and said nothing about quality. Tests that need a predictable LLM use `StubLLMService`, which is in the test target.
 
 ---
 
@@ -323,7 +324,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 | Pros | Cons |
 |------|------|
 | Production and eval share `FileClassificationManager` and normalization | Slightly larger app binary; eval code ships in app target |
-| Tests stay thin; easy to add app UI later that calls same APIs | Cannot use `MockLLMService.fast()` from tests-only extensions in harness (uses `delay = 0` inline) |
+| Tests stay thin; easy to add app UI later that calls same APIs | |
 | One source of truth for report shapes | Docs must distinguish “eval” vs “user-facing” features |
 
 ### Unified harness + comparison method (Option 2A)
@@ -366,14 +367,6 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 | Fits `swift test --filter` CI jobs | Long Ollama runs can slow local test iterations |
 | CSV export string ready for spreadsheet / Phase 3 | No persisted `comparison.csv` path unless test writes it |
 
-### Including Mock in comparison
-
-| Pros | Cons |
-|------|------|
-| Validates full LLM parse pipeline without network | Often disagrees with Ollama on real files; inflates `disagreementCount` |
-| Fast baseline in CI | Can mislead if interpreted as “quality gap” |
-| Same manager path as other LLM backends | Not representative of production Ollama/OpenAI behavior |
-
 ### Default `~/Downloads` in `forHarnessTests()`
 
 | Pros | Cons |
@@ -386,7 +379,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 
 ## Risks and limitations
 
-1. **Mock vs real LLM mismatch** — High disagreement counts are expected; document and filter Mock for “quality” reviews.
+1. **Rules vs LLM mismatch** — Disagreement between Fallback and an LLM is expected. It shows where the LLM adds something, not which one is right.
 2. **Fake/sample PDFs** — Text files named `.pdf` cause CoreGraphics noise; prefer real PDFs or disable preview in eval config.
 3. **Confidence ≠ accuracy** — Reports show model confidence; Phase 3 needed for labeled accuracy.
 4. **OpenAI cost** — Comparison with `includeOpenAI: true` calls the API per file per run.
@@ -416,7 +409,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 |----------|---------|
 | [EVALUATION.md](../Testing/EVALUATION.md) | Run commands, env vars |
 | [DESIGN_DOCUMENT.md](./DESIGN_DOCUMENT.md) | Core classification architecture |
-| [HOW_TO_TEST_CLASSIFIERS.md](../Testing/HOW_TO_TEST_CLASSIFIERS.md) | Legacy manual testing (pre-harness) |
+| [HOW_TO_TEST_CLASSIFIERS.md](../Testing/HOW_TO_TEST_CLASSIFIERS.md) | Checking a service in the app |
 | [LLM_CLASSIFICATION_REQUIREMENTS.md](../Guides/LLM_CLASSIFICATION_REQUIREMENTS.md) | Product requirements |
 
 ### Source files

@@ -1,175 +1,60 @@
-# Manual Test Instructions - Use Your Own Files!
+# Manual Test Instructions
 
-## 🎯 Quick Start
+Checks to do by hand in the app, on a copy of real files.
 
-**Just change the folder path and run!**
+## Before you start
 
-### Step 1: Edit the Test File
-
-Open `Tests/ManualClassifierTest.swift` and find this line:
-
-```swift
-let testFolderPath = "/Users/\(NSUserName())/Desktop/TestFiles"  // ← Change this!
-```
-
-Change it to your folder:
-
-```swift
-let testFolderPath = "/Users/yourname/Documents/Downloads"  // Your folder here
-```
-
-### Step 2: Run the Test
+1. Make a copy of a folder with 10 to 30 mixed files and a few subfolders. Do not test on the original.
+2. Start Ollama (`ollama serve`) and make sure `ollama list` shows `qwen2.5:7b`.
+3. Start the app from the project root:
 
 ```bash
-# Test Rule-Based (always works, instant)
-swift test --filter testRuleBasedWithMyFolder
-
-# Test Ollama (if running)
-swift test --filter testOllamaWithMyFolder
-
-# Compare all classifiers
-swift test --filter testCompareAllWithMyFolder
+swift run
 ```
 
-That's it! The test will use **your real files** from the folder you specified.
+## 1. Dry run
 
----
+1. Open **AI Classification** and choose the copy.
+2. Press **Run AI Classification**, choose **Ollama (Local AI)**, press **Dry Run**.
 
-## 📋 What Each Test Does
+Expect the tabs **Will Move**, **Needs Review**, **Won't Move** and **All Files**. The files in Finder have not changed.
 
-### `testRuleBasedWithMyFolder`
-- ✅ Uses Rule-Based classifier (always works)
-- ✅ Tests all files in your folder
-- ✅ Shows classification results
-- ✅ Instant results (< 1 second for 100 files)
+## 2. Review
 
-### `testOllamaWithMyFolder`
-- 🦙 Uses Ollama (if running)
-- 🦙 Tests first file in your folder
-- 🦙 Shows detailed metadata (author, keywords, where from)
-- 🦙 Shows AI reasoning
+1. In **Needs Review**, read the reasons.
+2. Change the folder of one file. It moves to **Will Move**.
+3. Press **Looks right** on another.
+4. On a folder row, try **Sort individually**, then **Keep together**. The list changes each time.
 
-### `testCompareAllWithMyFolder`
-- 🔍 Tests same file with all available classifiers
-- 🔍 Compares results side-by-side
-- 🔍 Shows which classifier is fastest/most accurate
+## 3. Move and undo
 
----
+1. Press **Move …**. Check the summary and the folders in Finder.
+2. Press **Undo These Moves**. The copy is as it was.
 
-## 💡 Example Usage
+## 4. Learning
 
-### Example 1: Test Downloads Folder
+Run the dry run again. The file you changed gets your answer, and your folder choice is still applied.
 
-```swift
-let testFolderPath = "/Users/yourname/Downloads"
-```
+## 5. No AI available
 
-Then run:
-```bash
-swift test --filter testRuleBasedWithMyFolder
-```
+1. Quit Ollama, then press **Dry Run**.
+2. Expect a message saying what to set up. Nothing starts.
 
-### Example 2: Test Documents Folder
+## 6. System folders
 
-```swift
-let testFolderPath = "/Users/yourname/Documents"
-```
+1. Choose your home folder and do a **dry run only**. This can take a while; press **Stop** when you have seen enough.
+2. Desktop, Documents, Downloads and Library must not be listed as moves.
+3. Press **Cancel**.
 
-### Example 3: Test Any Folder
+## 7. Duplicate Checker
 
-```swift
-let testFolderPath = "/path/to/your/folder"
-```
+1. Put the same file in two subfolders of the copy.
+2. Open **Duplicate Checker**, add the copy, and scan. Both files are in one group.
 
----
+## Check answers from the terminal
 
-## 📊 What You'll See
-
-### Rule-Based Test Output
-
-```
-🧪 Testing Rule-Based Classifier
-📁 Folder: /Users/yourname/Desktop/TestFiles
-============================================================
-📄 Found 5 files
-
-📄 invoice.pdf
-   → Documents/Invoices
-   Confidence: 0.70
-
-📄 photo.jpg
-   → Media/Photos
-   Confidence: 0.80
-
-...
-
-✅ Classified 5 files
-
-📊 Category Distribution:
-   Documents: 2
-   Media: 2
-   Projects: 1
-```
-
-### Ollama Test Output
-
-```
-🧪 Testing Ollama Classifier
-📁 Folder: /Users/yourname/Desktop/TestFiles
-============================================================
-✅ Ollama is available
-
-📄 invoice_2024.pdf
-   Extracting metadata...
-   Author: John Doe
-   Keywords: financial, report
-   Where From: https://example.com/download
-   → Documents/Financial
-   Confidence: 0.85
-   Time: 342.50ms
-   Reasoning: File name contains date and financial terms...
-```
-
----
-
-## 🔧 Troubleshooting
-
-### "Folder does not exist"
-- Check the path is correct
-- Use absolute path (full path starting with `/`)
-- Make sure folder exists
-
-### "No files found"
-- Folder might be empty
-- Files might be hidden (test skips hidden files)
-- Check folder permissions
-
-### Ollama not available
-- Start Ollama: `ollama serve`
-- Download model: `ollama pull llama3.2:1b`
-- Check: `curl http://localhost:11434/api/tags`
-
----
-
-## 🎯 Tips
-
-1. **Start with Rule-Based** - Always works, instant results
-2. **Use a small folder first** - Test with 5-10 files
-3. **Check the output** - See what classifications you get
-4. **Try different folders** - Test with different file types
-
----
-
-## 📝 Quick Reference
+This prints answers for a few files without the app. It moves nothing.
 
 ```bash
-# 1. Edit testFolderPath in ManualClassifierTest.swift
-
-# 2. Run test
-swift test --filter testRuleBasedWithMyFolder
-
-# 3. View results in terminal
+QUICK_TUNING_FOLDER=~/Downloads swift test --filter QuickTuningTestMinimal.testQuickTuningSimple
 ```
-
-**No need to create test files - just use your real files!** 🎉
-

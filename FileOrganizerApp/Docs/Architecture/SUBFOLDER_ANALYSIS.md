@@ -1,91 +1,42 @@
-# Subfolder Handling Analysis
+# Subfolder Handling
 
-> **Superseded for the AI organizer.** It now keeps folders whole until their contents have different themes; see [FOLDER_BUNDLE_DESIGN.md](FOLDER_BUNDLE_DESIGN.md). The keyword organizer still works as described here.
+How the AI organizer treats folders inside the chosen folder. The full design is in [FOLDER_BUNDLE_DESIGN.md](FOLDER_BUNDLE_DESIGN.md).
 
-## ✅ **FIXED: File Organization Now Handles Subfolders Recursively**
+> **History:** the first version ignored subfolders. The second pulled every file out of them. Since December 2026 folders stay whole unless their contents have different themes. The keyword organizer, which had its own scan, was removed on 2026-12-27.
 
-Both `FileMover` and `AIClassifierMover` now process files **recursively** from all subfolders.
+## What happens to each folder
 
-### Changes Made:
+| Folder | Result |
+|---|---|
+| Contents share a theme | Moves whole |
+| Contents have different themes | Opened; each file and subfolder is judged separately |
+| Unsure | Kept together and held for review |
+| Numbered or yearly siblings | Move as a set |
+| Already one of the app's own folders (`Finance/Taxes`) | Left as it is |
+| Code project | Left as it is |
+| System folder | Never moved |
 
-1. **FileMover.swift** - Added `getAllFilesRecursively()` method
-   - Recursively scans all subdirectories
-   - Collects all files from the entire folder tree
-
-2. **AIClassifierMover.swift** - Added `getAllFilesRecursively()` method
-   - Same recursive scanning implementation
-   - Processes all files in subfolders
-
-### New Behavior:
-
-If a user has this structure:
 ```
 Downloads/
-  ├── file1.pdf          ← ✅ Will be processed
-  ├── file2.jpg          ← ✅ Will be processed
-  └── Subfolder/
-      ├── file3.pdf      ← ✅ NOW WILL BE PROCESSED
-      └── file4.jpg      ← ✅ NOW WILL BE PROCESSED
+├── scan.pdf              classified as a file
+├── Taxes 2023/  ┐
+├── Taxes 2024/  ┘        one set → Finance/Taxes
+├── Stuff/                different themes → opened
+│   ├── resume.docx       → Career/Resumes
+│   └── lease.pdf         → Legal/Contracts
+└── MyApp/ (Package.swift) code project, stays
 ```
 
-**All files** (`file1.pdf`, `file2.jpg`, `file3.pdf`, `file4.jpg`) will now be organized.
+The user can overrule this for any folder in the dry run, and the choice is remembered.
 
-## 📊 Folder Context in Classification
+## Folder context in the prompt
 
-### ✅ **YES - Folder Context DOES Influence Classification**
+For a single file the AI also gets:
 
-When files are in subfolders, the following context information is **extracted and sent to the LLM**:
+- **Parent folder name.** `report.pdf` in `Financial` is easier to place than `report.pdf` alone.
+- **Folder depth.**
+- **Names of other files in the folder.**
 
-1. **Parent Folder Name** (`parentFolder`)
-   - Example: If `file3.pdf` is in `Subfolder/`, the LLM sees: `Parent Folder: Subfolder`
-   - This helps the LLM understand the file's context
+These help when the name and the text are unclear. What the file is for still comes first.
 
-2. **Folder Depth** (`folderDepth`)
-   - Indicates how deep the file is in the folder hierarchy
-   - Example: `depth: 1` means it's one level deep
-
-3. **Sibling Files** (`siblingFiles`)
-   - Names of other files in the same folder
-   - Example: If `Subfolder/` contains `file3.pdf` and `file4.jpg`, the LLM sees both
-   - Helps understand the folder's purpose and file relationships
-
-### How It's Used:
-
-The `ClassificationPromptBuilder` now includes this context in the prompt:
-
-```
-FILE TO CLASSIFY:
-• Filename: file3.pdf
-• Extension: .pdf
-• Size: 2.5 MB
-• Parent Folder: Subfolder (depth: 1)
-• Sibling Files: file3.pdf, file4.jpg
-```
-
-### Impact on Classification:
-
-**Example Scenario:**
-- File: `report.pdf` in folder `Financial/2024/`
-- Parent Folder: `2024` (depth: 2)
-- Sibling Files: `report.pdf`, `budget.xlsx`, `forecast.pdf`
-
-The LLM will see:
-- The file is in a "2024" folder (suggests year-based organization)
-- It's in a "Financial" parent structure (suggests financial documents)
-- Sibling files are financial-related (budget, forecast)
-- **Result**: Higher confidence for `Documents/Financial` classification
-
-### Weightage:
-
-The folder context provides **secondary signals** that help the LLM:
-1. **Disambiguate** when filename is unclear
-2. **Increase confidence** when context matches filename
-3. **Understand relationships** between files in the same folder
-4. **Respect existing organization** (if files are already in a meaningful folder)
-
-**Priority Order:**
-1. File extension (highest priority - determines category)
-2. Filename patterns (determines subfolder)
-3. **Folder context** (refines subfolder choice, increases confidence)
-4. Sibling files (provides additional context)
-
+A folder that moves whole is described by its own name, a list of what is in it, and the intent its files share, if any.
