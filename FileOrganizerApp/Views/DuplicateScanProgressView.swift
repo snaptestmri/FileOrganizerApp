@@ -16,6 +16,9 @@ struct DuplicateScanProgressView: View {
     @State private var cancel = CancelFlag()
     @State private var canDismiss = false
     @State private var showResults = false
+    /// The copy being moved to the Trash. One at a time, so two copies cannot go at once.
+    @State private var trashing: URL?
+    @State private var trashedCount = 0
     @State private var showError = false
     @State private var errorMessage = ""
     
@@ -106,25 +109,30 @@ struct DuplicateScanProgressView: View {
                     Text("Scan Complete!")
                         .font(.headline)
                         .foregroundColor(.green)
-                    Text(duplicates.isEmpty ? "No duplicates found." : "Found \(duplicates.count) groups of identical files (\(ByteCountFormatter.string(fromByteCount: wastedBytes, countStyle: .file)) in extra copies).")
+                    Text(duplicates.isEmpty ? (trashedCount > 0 ? "No duplicates left." : "No duplicates found.") : "Found \(duplicates.count) groups of identical files (\(ByteCountFormatter.string(fromByteCount: wastedBytes, countStyle: .file)) in extra copies).")
                         .font(.subheadline)
                         .foregroundColor(.primary)
+                    if trashedCount > 0 {
+                        Text("\(trashedCount) \(trashedCount == 1 ? "copy" : "copies") moved to the Trash. You can put them back from there.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                     if !duplicates.isEmpty {
                         ScrollView {
+                            LazyVStack(alignment: .leading) {
                             ForEach(duplicates) { group in
                                 VStack(alignment: .leading) {
                                     Text("\(group.files.first?.lastPathComponent ?? "") · \(group.files.count) copies · \(ByteCountFormatter.string(fromByteCount: group.size, countStyle: .file)) each")
                                         .font(.headline)
                                     ForEach(group.files, id: \.self) { url in
-                                        Text(url.path)
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
+                                        copyRow(url, in: group)
                                     }
                                 }
                                 .padding(.bottom, 8)
                             }
+                            }
                         }
-                        .frame(maxHeight: 200)
+                        .frame(maxHeight: 320)
                     }
                 }
                 .padding()
@@ -164,6 +172,46 @@ struct DuplicateScanProgressView: View {
         }
     }
     
+    private func copyRow(_ url: URL, in group: DuplicateGroup) -> some View {
+        HStack {
+            Text(url.path)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(url.path)
+            Spacer()
+            if trashing == url { ProgressView().controlSize(.small) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                .accessibilityLabel("Show \(url.path) in Finder")
+            Button("Move to Trash", role: .destructive) { trash(url, in: group) }
+                .disabled(trashing != nil)
+                .accessibilityLabel("Move \(url.path) to the Trash")
+        }
+        .controlSize(.small)
+    }
+
+    private func trash(_ url: URL, in group: DuplicateGroup) {
+        guard trashing == nil else { return }
+        trashing = url
+        // Checking the copies again can take a while for large files.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try DuplicateTrash.trash(url, in: group) }
+            DispatchQueue.main.async {
+                trashing = nil
+                switch result {
+                case .success:
+                    duplicates = duplicates.removing(url)
+                    trashedCount += 1
+                    addActivity("Moved to the Trash: \(url.path)", type: .success)
+                    onComplete?(duplicates)
+                case .failure(let error):
+                    showError(message: "\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     private var wastedBytes: Int64 {
         duplicates.reduce(0) { $0 + $1.size * Int64($1.files.count - 1) }
     }

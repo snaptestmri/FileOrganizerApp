@@ -55,3 +55,41 @@ enum DuplicateFinder {
         return groups.sorted { $0.size * Int64($0.files.count - 1) > $1.size * Int64($1.files.count - 1) }
     }
 }
+
+/// Moves one copy of a duplicate to the Trash, never the last one.
+enum DuplicateTrash {
+    enum Problem: LocalizedError, Equatable {
+        case protected, changed, lastCopy
+
+        var errorDescription: String? {
+            switch self {
+            case .protected: return "This file is in a folder that belongs to macOS or an app, so it was left alone."
+            case .changed: return "This file was changed, moved or deleted since the scan. Scan again to see what is there now."
+            case .lastCopy: return "No other identical copy is left, so this one was kept."
+            }
+        }
+    }
+
+    /// Reads the files again first: the scan may be old, and the user may have changed a copy since.
+    static func trash(
+        _ url: URL,
+        in group: DuplicateGroup,
+        systemFolders: SystemFolders = .current,
+        moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) throws {
+        guard !systemFolders.isOffLimits(url) else { throw Problem.protected }
+        guard FileScanning.sha256(of: url) == group.hash else { throw Problem.changed }
+        guard group.files.contains(where: { $0 != url && FileScanning.sha256(of: $0) == group.hash }) else {
+            throw Problem.lastCopy
+        }
+        try moveToTrash(url)
+    }
+}
+
+extension Array where Element == DuplicateGroup {
+    /// The groups without `url`. A file with no other copy is no longer a duplicate, so its group goes too.
+    func removing(_ url: URL) -> [DuplicateGroup] {
+        map { DuplicateGroup(hash: $0.hash, size: $0.size, files: $0.files.filter { $0 != url }) }
+            .filter { $0.files.count > 1 }
+    }
+}
