@@ -607,8 +607,9 @@ struct SettingsView: View {
         
         Task {
             do {
-                let service = AnthropicLLMService(apiKey: keyToTest, model: "claude-3-haiku-20240307", maxTokens: 10)
-                _ = try await service.generateCompletion(prompt: "test")
+                // Same model as for filing, so success means filing works too.
+                let service = AnthropicLLMService(apiKey: keyToTest)
+                _ = try await service.generateCompletion(prompt: "Reply with OK.")
                 await MainActor.run {
                     anthropicTesting = false
                     anthropicTestResult = "Success: API key is valid"
