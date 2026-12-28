@@ -11,15 +11,27 @@ struct FilingStructure {
     /// Works by position, ignoring case: `[Others/person/][region/]Category/Subfolder`.
     /// Anything directly inside `Category/Subfolder` is already filed.
     func position(of components: [String]) -> Position {
-        var rest = components[...]
-        if let first = rest.first, same(first, othersRoot) { rest = rest.dropFirst(2) }
-        if let first = rest.first, regions.contains(where: { same($0, first) }) { rest = rest.dropFirst() }
+        let rest = withoutPrefix(components)
         guard let category = rest.first else { return .container }
         let subfolders = pairs.filter { same($0.category, category) }.map(\.subfolder)
         guard !subfolders.isEmpty else { return .ordinary }
         guard let subfolder = rest.dropFirst().first else { return .container }
         guard subfolders.contains(where: { same($0, subfolder) }) else { return .ordinary }
         return rest.count == 2 ? .container : .filed
+    }
+
+    /// The category and subfolder of a folder that is itself `[prefix/]Category/Subfolder`.
+    func filing(at components: [String]) -> (category: String, subfolder: String)? {
+        let rest = Array(withoutPrefix(components))
+        guard rest.count == 2 else { return nil }
+        return pairs.first { same($0.category, rest[0]) && same($0.subfolder, rest[1]) }
+    }
+
+    private func withoutPrefix(_ components: [String]) -> ArraySlice<String> {
+        var rest = components[...]
+        if let first = rest.first, same(first, othersRoot) { rest = rest.dropFirst(2) }
+        if let first = rest.first, regions.contains(where: { same($0, first) }) { rest = rest.dropFirst() }
+        return rest
     }
 
     func isCategory(_ name: String) -> Bool { pairs.contains { same($0.category, name) } }

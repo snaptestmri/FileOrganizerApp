@@ -164,7 +164,7 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 ## Key concepts
 
-**Privacy:** The AI gets the file name, type, folder name, neighbouring file names, up to 500 characters of text, and your profile and known people. Whole files and full paths are never sent. With Ollama this stays on your Mac; with OpenAI or Anthropic it goes to them.
+**Privacy:** For each file, the AI gets its name, type, size, dates and parent folder name, up to 5 neighbouring file names, its keywords, the web site it was downloaded from (never the full address), and up to 500 characters of its text. It also gets your name, aliases and default region. A known person is named only when the file mentions them. Whole files, full paths and document authors are never sent. With Ollama this stays on your Mac; with OpenAI or Anthropic it goes to them. Files that are already filed are not sent at all.
 
 **Folders:** A folder stays whole until its contents have different themes. System folders never move.
 
@@ -179,7 +179,7 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 | 0 — Shared harness | Done | `EvaluationConfig`, `ClassificationEvaluationHarness`, reports |
 | 1 — Compare | Done | Side-by-side Fallback / Ollama / OpenAI comparison |
 | 2 — Tuning / A/B | Planned | Multi-config sweeps, `ABTestingService` wiring |
-| 3 — Labeled accuracy | Planned | Golden set, strict/category accuracy, regression gates |
+| 3 — Labeled accuracy | Done | 51 labelled files, right folder / right category, `AccuracyTests` |
 
 ---
 
@@ -189,7 +189,7 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 **Not working:** iCloud File Browser (placeholder).
 
-**Planned:** AI theme test for folders, labeled accuracy, tuning sweeps, Keychain for API keys, image content.
+**Planned:** AI theme test for folders, tuning sweeps, Keychain for API keys, image content.
 
 ---
 

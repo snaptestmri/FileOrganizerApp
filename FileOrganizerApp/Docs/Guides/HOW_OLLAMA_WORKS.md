@@ -24,13 +24,13 @@ A folder that stays whole goes through the same steps once, as one item.
 |---|---|
 | Name, extension, type, size, dates | The whole file |
 | Parent folder name, sibling names | The full path |
-| Author, keywords, "where from" | |
+| Keywords, and the web site it was downloaded from | The author, the full download address |
 | Up to 500 characters of text (text, PDF, Word) | |
 | A detected intent such as `tax` or `resume`, worked out from the name | |
 
 ## 2. Your earlier answers
 
-When you correct or confirm a file in the dry run, the answer is saved in `~/Library/Application Support/FileOrganizerApp/labels.jsonl`.
+When you correct or confirm a file in the dry run, the answer is saved in `~/Library/Application Support/FileOrganizerApp/labels.jsonl`. The file's text is not saved, only a fingerprint that recognises it. **Settings → Saved Answers** clears them.
 
 - **The same file again:** your answer is used and the model is not asked.
 - **Similar files:** up to 5 of your answers are added at the end of the prompt. This happens only with Ollama, because the answers contain file names.

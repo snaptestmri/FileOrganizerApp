@@ -221,6 +221,9 @@ class AIClassifierMover {
     let themeJudge: ThemeJudge
     /// The user's saved folder choices. Nil keeps no choices.
     let folderDecisions: FolderDecisionStore?
+    /// Ask about files that are already in a Category/Subfolder folder too. Normally they stay where
+    /// they are: asking again costs money and could undo what the user filed by hand.
+    var rechecksFiledFiles = false
     /// Folders the last `classifyAll` opened or left alone, for the dry run.
     private(set) var folderPlan = FolderPlan()
 
@@ -294,7 +297,11 @@ class AIClassifierMover {
         for file in folderPlan.looseFiles where knownFiles[file.path] == nil {
             try Task.checkCancellation()
             if let metadata = FileMetadata.extract(from: file, includePreview: true, maxPreviewLength: 500) {
-                fileMetadata.append((file, metadata))
+                if let item = filedEntry(source: file, metadata: metadata) {
+                    all.append(item)
+                } else {
+                    fileMetadata.append((file, metadata))
+                }
             }
         }
 
@@ -525,8 +532,34 @@ class AIClassifierMover {
         }
     }
 
+    /// The entry for a file that is already filed. Nil when it is not, or should be looked at anyway.
+    private func filedEntry(source: URL, metadata: FileMetadata) -> PlannedMove? {
+        guard !rechecksFiledFiles else { return nil }
+        let folder = DryRunPlanner(sourceFolder: sourceFolder).relativeFolder(of: source.deletingLastPathComponent())
+        guard let place = filingStructure.filing(at: folder.split(separator: "/").map(String.init)) else { return nil }
+        // A correction made while the file was here, but never applied, still counts.
+        if let answer = classificationManager.savedAnswer(for: metadata), answer.parentFolder == metadata.parentFolder,
+           (answer.correctCategory, answer.correctSubfolder) != place { return nil }
+        return entry(source: source, metadata: metadata, classification: ClassificationResult(
+            category: place.category, subfolder: place.subfolder, confidence: 1.0, reasoning: "already filed here", method: .filed))
+    }
+
     private func entry(source: URL, metadata: FileMetadata, classification: ClassificationResult,
                        regionAnswer: Bool? = nil) -> PlannedMove {
+        if classification.method == .filed {
+            // It stays, whoever or wherever it is about, so neither is worked out or asked about.
+            let folder = source.deletingLastPathComponent()
+            return PlannedMove(
+                source: source, metadata: metadata, classification: classification,
+                destination: OrganizeDestination(
+                    classification: classification,
+                    subject: SubjectResolution(ownership: .unknown, primarySubjectName: nil, subjectSlug: nil,
+                                               confidence: 0, method: .rules, signals: ["already-filed"]),
+                    location: LocationResolution(detectedRegionSlug: nil, pathRegionSegment: nil,
+                                                 confidence: 0, method: .none, signals: ["already-filed"])),
+                targetFolder: folder,
+                relativePath: DryRunPlanner(sourceFolder: sourceFolder).relativeFolder(of: folder))
+        }
         var destination = OrganizePlanner.plan(
             metadata: metadata,
             classification: classification,

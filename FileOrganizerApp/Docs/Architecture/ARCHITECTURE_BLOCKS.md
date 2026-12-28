@@ -88,7 +88,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A([File or whole folder]) --> L{Answered by the<br/>user before?}
+  A([File or whole folder]) --> FI{File already in<br/>Category/Subfolder?}
+  FI -->|yes| KEEP[Stays, the AI is not asked]
+  FI -->|no| L{Answered by the<br/>user before?}
   L -->|yes| USER[Use that answer]
   L -->|no| Q[Ask the AI]
   Q --> OK{Usable answer, one of<br/>the 36 folders?}

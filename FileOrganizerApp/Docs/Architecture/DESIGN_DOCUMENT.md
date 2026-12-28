@@ -181,7 +181,7 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | What | Where |
 |---|---|
 | Move logs | `.fileorganizer/` inside the organized folder |
-| Corrections and confirmations | `~/Library/Application Support/FileOrganizerApp/labels.jsonl` |
+| Corrections and confirmations | `~/Library/Application Support/FileOrganizerApp/labels.jsonl`, readable only by the user. It holds file names and answers. A file's text is kept only as a salted fingerprint, enough to recognise the same text again. Settings → Saved Answers clears it |
 | Folder choices | `~/Library/Application Support/FileOrganizerApp/folder-decisions.jsonl` |
 | Profile and known people | `file_organizer_profile.json` and `file_organizer_known_people.json` in `~/Library/Application Support/FileOrganizerApp/`. Files from older versions are moved there from `~/Documents` |
 | API keys | App preferences (`UserDefaults`), as plain text |
@@ -196,7 +196,20 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | OpenAI | `api.openai.com` |
 | Anthropic | `api.anthropic.com` |
 
-The prompt contains the file's metadata, up to 500 characters of text from text, PDF and Word files, and the user's profile and known people. It never contains the whole file or the full path. Earlier answers are included only with Ollama.
+The prompt is the same for every service. For each file it contains:
+
+| Sent | Not sent |
+|---|---|
+| Name, type, size, modified date, parent folder name, folder depth | The whole file, the full path |
+| Up to 5 names of files in the same folder | |
+| Up to 500 characters of text from text, PDF and Word files | |
+| Keywords and Finder tags | The document's author |
+| The web site it was downloaded from, such as `irs.gov` | The full address, which can hold private tokens; mail senders |
+| The user's name, aliases and default region | Employers and the rest of the profile |
+| A known person's name and match words, if the file's name or text mentions them | All other known people |
+| Earlier answers for similar files, only with Ollama | Earlier answers, with cloud services |
+
+Files already in a `Category/Subfolder` folder are not sent, unless **Check files that are already filed again** is on.
 
 ---
 

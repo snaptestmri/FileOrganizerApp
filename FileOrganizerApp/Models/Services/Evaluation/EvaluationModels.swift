@@ -7,11 +7,33 @@
 
 import Foundation
 
-// MARK: - Expected label (phase 3+)
+// MARK: - Expected label
 
 struct ExpectedLabel: Equatable, Codable {
     let expectedCategory: String
     let expectedSubfolder: String
+}
+
+/// A file description with the folder a person would choose for it.
+struct LabelledFile {
+    let metadata: FileMetadata
+    let expected: ExpectedLabel
+}
+
+/// How the answers compare with the expected folders. Files without a label are not counted.
+struct AccuracyScore: Equatable {
+    let total: Int
+    /// Same category and subfolder.
+    let rightFolder: Int
+    /// Same category, whatever the subfolder.
+    let rightCategory: Int
+    /// Wrong, and sure enough to be moved without review. The mistakes that matter most.
+    let wronglyMoved: Int
+    /// Would wait for the user, right or wrong.
+    let held: Int
+
+    var rightFolderShare: Double { Double(rightFolder) / Double(total) }
+    var rightCategoryShare: Double { Double(rightCategory) / Double(total) }
 }
 
 // MARK: - Evaluation row
@@ -50,6 +72,17 @@ struct EvaluationRow: Equatable, Codable {
 
     var destinationPath: String {
         "\(category)/\(subfolder)"
+    }
+
+    /// Nil when the file has no label.
+    var isRight: Bool? {
+        expected.map { $0.expectedCategory == category && $0.expectedSubfolder == subfolder }
+    }
+
+    /// Whether the app would hold this answer for the user.
+    var needsReview: Bool {
+        ClassificationResult(category: category, subfolder: subfolder, confidence: confidence,
+                             reasoning: reasoning, method: method).needsReview
     }
 }
 
@@ -113,6 +146,33 @@ struct EvaluationReport: Equatable, Codable {
             counts[key, default: 0] += 1
         }
         return counts
+    }
+
+    /// Nil when no file has a label.
+    var accuracy: AccuracyScore? {
+        let labelled = rows.filter { $0.expected != nil }
+        guard !labelled.isEmpty else { return nil }
+        return AccuracyScore(
+            total: labelled.count,
+            rightFolder: labelled.filter { $0.isRight == true }.count,
+            rightCategory: labelled.filter { $0.expected?.expectedCategory == $0.category }.count,
+            wronglyMoved: labelled.filter { $0.isRight == false && !$0.needsReview }.count,
+            held: labelled.filter(\.needsReview).count
+        )
+    }
+
+    /// The score, then every wrong answer.
+    func printAccuracy() {
+        guard let score = accuracy else { return }
+        print("ACCURACY \(runLabel) (\(config.model)), \(score.total) labelled files")
+        print("  Right folder:   \(score.rightFolder) (\(String(format: "%.0f%%", score.rightFolderShare * 100)))")
+        print("  Right category: \(score.rightCategory) (\(String(format: "%.0f%%", score.rightCategoryShare * 100)))")
+        print("  Wrong and would be moved without review: \(score.wronglyMoved)")
+        print("  Held for review: \(score.held)")
+        for row in rows where row.isRight == false {
+            let wanted = row.expected.map { "\($0.expectedCategory)/\($0.expectedSubfolder)" } ?? ""
+            print("  WRONG \(row.fileName): \(row.destinationPath) (\(String(format: "%.2f", row.confidence))\(row.needsReview ? ", held" : "")), expected \(wanted)")
+        }
     }
 
     // MARK: - Export

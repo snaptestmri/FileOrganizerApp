@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State private var newPersonName: String = ""
     @State private var newPersonTokens: String = ""
     @State private var profileSavedMessage: String?
+    @State private var savedAnswerCount = 0
+    @State private var confirmsClearingAnswers = false
     /// Nil until the first check is done.
     @State private var ollamaStatus: OllamaStatus?
 
@@ -46,6 +48,10 @@ struct SettingsView: View {
                 ollamaSection
                 
                 Divider()
+
+                savedAnswersSection
+
+                Divider()
                 
                 infoSection
             }
@@ -57,6 +63,7 @@ struct SettingsView: View {
         .onAppear {
             loadAPIKeys()
             loadProfileFields()
+            savedAnswerCount = LabelStore.shared.labels().count
             AppActivation.activate()
         }
         .task { ollamaStatus = await OllamaStatus.check() }
@@ -340,6 +347,39 @@ struct SettingsView: View {
         }
     }
     
+    // MARK: - Saved Answers Section
+
+    private var savedAnswersSection: some View {
+        SettingsSection(
+            icon: "checkmark.bubble",
+            iconColor: .green,
+            title: "Saved Answers",
+            subtitle: "What you corrected or confirmed in a dry run"
+        ) {
+            Text("\(savedAnswerCount) saved. Each holds the file's name, its folder and your answer, not its text. They stay on this Mac.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            Button("Clear Saved Answers…", role: .destructive) { confirmsClearingAnswers = true }
+                .disabled(savedAnswerCount == 0)
+                .confirmationDialog("Clear all saved answers?", isPresented: $confirmsClearingAnswers) {
+                    Button("Clear \(savedAnswerCount) Answers", role: .destructive, action: clearSavedAnswers)
+                } message: {
+                    Text("The app will no longer remember where you said these files go. No file is moved. This cannot be undone.")
+                }
+        }
+    }
+
+    private func clearSavedAnswers() {
+        do {
+            try LabelStore.shared.clear()
+        } catch {
+            errorMessage = "Could not clear the saved answers: \(error.localizedDescription)"
+            showError = true
+        }
+        savedAnswerCount = LabelStore.shared.labels().count
+    }
+
     // MARK: - Info Section
     
     private var infoSection: some View {
@@ -364,7 +404,7 @@ struct SettingsView: View {
             InfoRow(
                 icon: "eye.slash",
                 title: "Privacy",
-                description: "Ollama keeps all data local. Cloud services send file metadata to their servers."
+                description: "With Ollama nothing leaves this Mac. OpenAI and Anthropic receive, for each file they classify: its name, type, size and date, its folder's name, up to 5 neighbouring file names, its keywords, the site it was downloaded from, up to 500 characters of its text, and your name, aliases and region. A known person is named only when the file mentions them."
             )
         }
     }

@@ -1,6 +1,6 @@
 # Classification Evaluation — Design Document
 
-**Status:** Implemented (Phase 0, Phase 1) · Planned (Phase 2 tuning, Phase 3 accuracy)  
+**Status:** Implemented (Phase 0, Phase 1, Phase 3 accuracy) · Planned (Phase 2 tuning)  
 **Last updated:** 2026-12-27  
 **Operational guide:** [Testing/EVALUATION.md](../Testing/EVALUATION.md)
 
@@ -48,7 +48,6 @@ The app supports several AI services, but there was no **repeatable, comparable*
 ### Non-goals (current implementation)
 
 - In-app “Compare mode” UI (deferred to optional Phase 1b)
-- Ground-truth accuracy scoring (Phase 3)
 - Multi-config Ollama tuning matrix (Phase 2)
 - Persisting comparison history to disk (reports are in-memory / test output only)
 
@@ -64,13 +63,13 @@ The app supports several AI services, but there was no **repeatable, comparable*
 | **0** | Harness tests | `Tests/EvaluationHarnessTests.swift` |
 | **1** | Multi-backend comparison | `ClassifierComparison.swift`, harness extensions |
 | **1** | Comparison tests | `Tests/ClassifierComparisonTests.swift` |
+| **3** | Labelled files and accuracy | `Tests/LabelledFiles.swift`, `Tests/AccuracyTests.swift`, `EvaluationReport.accuracy` |
 
 ### Planned
 
 | Phase | Deliverable |
 |-------|-------------|
 | **2** | Multi-config tuning runs, `ABTestingService` wiring |
-| **3** | `labels.json` fixtures, strict/category accuracy % |
 
 ---
 
@@ -381,7 +380,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 
 1. **Rules vs LLM mismatch** — Disagreement between Fallback and an LLM is expected. It shows where the LLM adds something, not which one is right.
 2. **Fake/sample PDFs** — Text files named `.pdf` cause CoreGraphics noise; prefer real PDFs or disable preview in eval config.
-3. **Confidence ≠ accuracy** — Reports show model confidence; Phase 3 needed for labeled accuracy.
+3. **Confidence ≠ accuracy** — Reports show model confidence. Only `EvaluationReport.accuracy`, on labelled files, says how often answers are right.
 4. **OpenAI cost** — Comparison with `includeOpenAI: true` calls the API per file per run.
 5. **UserDefaults in tests** — OpenAI key from app settings may not exist in headless CI.
 6. **No persisted artifacts** — Tests print reports; saving CSV to disk is caller’s responsibility.
@@ -395,7 +394,6 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 |------|-------|-------|
 | `OllamaTuningComparisonTests` — config matrix | 2 | Reuse harness; rank by confidence/latency |
 | Wire `ABTestingService` into manager during eval | 2 | Variant per request |
-| `labels.json` + accuracy metrics | 3 | Strict vs category accuracy |
 | App “Compare classifiers” mode | 1b | Reuse `ClassifierComparisonReport` in UI |
 | Optional `EVAL_WRITE_CSV` path | — | Write report to Downloads |
 | Anthropic backend in `ClassifierBackend` | — | Symmetry with app service picker |

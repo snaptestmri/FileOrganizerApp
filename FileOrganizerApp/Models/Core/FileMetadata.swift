@@ -364,7 +364,7 @@ struct FileMetadata: Codable {
         return nil
     }
 
-    private static func detectIntent(from fileName: String, parentFolder: String) -> String? {
+    static func detectIntent(from fileName: String, parentFolder: String) -> String? {
         detectIntent(in: fileName, parentFolder: parentFolder, treatAsFilename: true)
     }
 
@@ -596,7 +596,16 @@ struct FileMetadata: Codable {
         return jsonString
     }
     
-    /// Create a human-readable description for LLM prompt
+    /// The web site a file was downloaded from, such as "irs.gov". The full address can hold
+    /// private tokens and account numbers, and a mail attachment has the sender here instead.
+    var downloadSite: String? {
+        guard let whereFrom, let parts = URLComponents(string: whereFrom),
+              ["http", "https"].contains(parts.scheme?.lowercased() ?? ""), let host = parts.host, !host.isEmpty else { return nil }
+        return host
+    }
+
+    /// The part of the LLM prompt about this file. It may go to a cloud service: keep the lists of
+    /// what is sent in DESIGN_DOCUMENT.md and Settings in step with it. The author is left out on purpose.
     func toDescription() -> String {
         var description = "File: \(fileName)\n"
         description += "Type: \(fileExtension.isEmpty ? "no extension" : fileExtension)\n"
@@ -653,16 +662,12 @@ struct FileMetadata: Codable {
             description += "\nContent preview (first \(preview.count) chars):\n\(preview)\n"
         }
 
-        if let author = author, !author.isEmpty {
-            description += "Author: \(author)\n"
-        }
-        
         if let keywords = keywords, !keywords.isEmpty {
             description += "Keywords: \(keywords.joined(separator: ", "))\n"
         }
         
-        if let whereFrom = whereFrom, !whereFrom.isEmpty {
-            description += "Source: \(whereFrom)\n"
+        if let downloadSite {
+            description += "Downloaded from: \(downloadSite)\n"
         }
         
         return description

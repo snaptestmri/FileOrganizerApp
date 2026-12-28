@@ -98,7 +98,7 @@ final class CorrectionAndLabelTests: XCTestCase {
         XCTAssertEqual(photoLabel.kind, .confirmation, "the later answer replaced the earlier correction")
         XCTAssertEqual(photoLabel.parentFolder, "inbox")
         let taxLabel = try XCTUnwrap(labels.first { $0.fileName.hasPrefix("2023") })
-        XCTAssertEqual(taxLabel.contentPreview, "W-2 Wage and Tax Statement 2023", "the text the classifier saw is kept")
+        XCTAssertTrue(taxLabel.isAbout(text: "W-2 Wage and Tax Statement 2023"), "the text the classifier saw is recognised")
 
         let acc = store.accuracy()
         XCTAssertEqual(acc.total, 2)

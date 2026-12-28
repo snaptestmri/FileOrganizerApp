@@ -4,6 +4,8 @@ import AppKit
 struct AIClassificationView: View {
     let folderPath: String
     @Environment(\.dismiss) private var dismiss
+    /// Also ask about files that are already in a Category/Subfolder folder.
+    @State private var rechecksFiledFiles = false
     @State private var classificationManager: FileClassificationManager?
     @State private var selectedServiceType: ServiceType = .ollama
     @State private var isRunning = false
@@ -112,6 +114,11 @@ struct AIClassificationView: View {
 
             }
             
+            if !isRunning && !showResults && !awaitingConfirmation {
+                Toggle("Check files that are already filed again", isOn: $rechecksFiledFiles)
+                    .help("Normally files inside a folder such as Finance/Taxes stay there and are not sent to the AI.")
+            }
+
             // Progress Section
             if isRunning {
                 VStack(spacing: 16) {
@@ -608,6 +615,7 @@ struct AIClassificationView: View {
             knownPeople: profileStore.knownPeople,
             folderDecisions: .shared
         )
+        mover.rechecksFiledFiles = rechecksFiledFiles
         activeMover = mover
 
         runTask = Task {
@@ -824,7 +832,7 @@ struct AIClassificationView: View {
             try LabelStore.shared.record(label)
             labeledPaths.insert(item.source.path)
             let (right, total) = LabelStore.shared.accuracy()
-            labelSummary = "\(total) labels saved on this Mac. The classifier was right on \(right) of them."
+            labelSummary = "Answer saved on this Mac. The classifier was right on \(right) of the \(total) files you checked."
         } catch {
             showError(message: "Could not save label: \(error.localizedDescription)")
         }

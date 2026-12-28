@@ -35,6 +35,10 @@ Tests use stub services and temporary folders. No test moves files outside them.
 | **Classification** | |
 | `AIClassificationTests`, `AIClassificationIntegrationTests` | See [AIClassificationTests_README.md](AIClassificationTests_README.md) |
 | `ClassificationSchemaTests` | Allowed folders and the request sent to Ollama |
+| `FiledFilesTests` | Files already filed stay put and cost no request |
+| `PromptPrivacyTests` | What the prompt may and may not hold |
+| `LabelPrivacyTests` | Saved answers hold no file text and can be cleared |
+| `AccuracyTests` | Score on the labelled files; the live part needs Ollama |
 | `AnthropicLLMServiceTests` | The request sent to Claude and reading its answers |
 | `LLMNormalizationTests` | Corrections of known AI mistakes |
 | `ReviewAndLearningTests` | Holding uncertain files, reusing answers, AI failures |

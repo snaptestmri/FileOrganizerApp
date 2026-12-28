@@ -42,6 +42,9 @@ class FileClassificationManager {
     
     // MARK: - Public Methods
     
+    /// The user's saved answer for this file, if there is one.
+    func savedAnswer(for metadata: FileMetadata) -> ClassificationLabel? { promptBuilder.pastAnswers.answer(for: metadata) }
+
     /// Classify a file using LLM with fallback to rule-based classification
     func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
         // The user already said where this file goes.
@@ -319,4 +322,6 @@ enum ClassificationMethod: String, Codable, Equatable {
     case hybrid = "hybrid"
     /// Chosen by the user in the dry run.
     case user = "user"
+    /// Already in a Category/Subfolder folder, so nobody was asked.
+    case filed = "filed"
 }

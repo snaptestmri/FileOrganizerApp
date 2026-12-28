@@ -35,15 +35,16 @@ The app uses `qwen2.5:7b` (about 4.7 GB). Internet is needed only for the instal
 
 - File name, extension, type, size and dates
 - Parent folder name and the names of other files in it
-- Author, keywords and download source, if the file has them
+- Keywords and the web site it was downloaded from, if the file has them
 - Up to 500 characters of text from text, PDF and Word files
-- Your profile and known people, if you filled them in under Settings
+- Your name, aliases and region, if you filled them in under Settings, and any known person the file mentions
 - Your earlier answers for similar files
 
 It does not get the whole file or its full path. With Ollama, all of this goes only to `localhost:11434`.
 
 ## What stays put
 
+- **Files that are already filed**, such as anything directly in `Finance/Taxes`. They are not sent to the AI. Turn on **Check files that are already filed again** to include them.
 - **Anything the AI is unsure about**, or could not answer. It is listed under **Needs Review** with the reason.
 - **System folders**, such as Library and Applications. Desktop, Documents and Downloads never move themselves.
 - **Code projects**, `.app` bundles and hidden files.

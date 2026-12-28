@@ -194,7 +194,7 @@ flowchart TB
       <div class="notes">
         <div><b>One seam for AI.</b> All services implement <code>generateCompletion(prompt:) async throws -&gt; String</code>. There is no rule-based service: if the AI fails, the item waits for review.</div>
         <div><b>Organized in place.</b> Items go into subfolders of the folder you picked. The move log is there too, in a hidden <code>.fileorganizer/</code> folder that later scans skip.</div>
-        <div><b>Privacy boundary.</b> <code>FileMetadata.fullPath</code> is always <code>nil</code>. The AI gets the name, extension, parent folder, siblings, up to 500 characters of text, and your profile and known people.</div>
+        <div><b>Privacy boundary.</b> <code>FileMetadata.fullPath</code> is always <code>nil</code>. The AI gets the name, extension, parent folder, siblings, up to 500 characters of text, the download site, and your name and region. Known people are named only for files that mention them.</div>
       </div>
       <span class="src">Models/Services/**, Models/Storage/*.swift, Views/ContentView.swift, Views/AIClassificationView.swift</span>
     </section>
@@ -454,6 +454,7 @@ sequenceDiagram
   V->>M: classifyAll
   M->>X: extract(url, preview 500)
   X-->>M: metadata + detectedIntent
+  Note over M: files already filed stay, the AI is not asked
   M->>C: classifyFiles(batch)
   alt you answered for this file before
     C->>C: use your answer, method user
@@ -775,6 +776,9 @@ flowchart TD
         <thead><tr><th>Severity</th><th>Where</th><th>What happens</th></tr></thead>
         <tbody>
           <tr><td><span class="sev med">med</span></td><td class="num">SettingsView · API keys</td><td>Keys are saved as plain text in <code>UserDefaults</code>, not in the Keychain.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover · filed files</td><td><s>Loose files already in Category/Subfolder were sent to the AI on every run and could be moved.</s> They stay, unless you ask for a recheck.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">Prompt privacy</td><td><s>Full download addresses, authors and all known people went with every file.</s> Only the site, and only people the file mentions.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">LabelStore</td><td><s>Kept up to 500 characters of each checked file as plain text.</s> Now a salted fingerprint, and Settings can clear the answers.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">OllamaStatus</td><td><s>The check blocked the main thread for up to 1.5 s and ignored a missing model.</s> It runs in the background and looks for the model.</td></tr>
           <tr><td><span class="sev med">med</span></td><td class="num">AIClassifierMover · batch 10</td><td>Ten concurrent requests go to a local Ollama with a 120 s timeout. They queue up and can time out.</td></tr>
           <tr><td><span class="sev med">med</span></td><td class="num">FileMetadata · text preview</td><td>Up to 500 characters of text are always sent, also to cloud services. There is no switch.</td></tr>

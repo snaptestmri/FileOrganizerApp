@@ -482,8 +482,7 @@ CSV export columns: `relativePath`, `ownership`, `subjectName`, `region`.
 ## 11. Privacy & security
 
 - Profile JSON **local only**.
-- Cloud LLM: minimal prompt blurb (name tokens + region label), not full profile file.
-- Ollama: may include full local profile.
+- Every LLM, local or cloud: the user's name, aliases and default region. A known person is named only for a file whose name or text mentions them (since 2026-12-27; before that, all known people went with every file).
 - Telemetry: prefer `ownership` enum + region slug; avoid logging full legal names unless user opts in.
 
 ---

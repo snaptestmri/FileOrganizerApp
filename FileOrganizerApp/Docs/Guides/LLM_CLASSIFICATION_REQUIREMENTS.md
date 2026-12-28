@@ -69,7 +69,7 @@ Theme rules (R5) decide only whether a folder has one theme. They do not choose 
 | U5 | Similar past answers are shown to the AI as examples, only when it runs on this Mac (Ollama). | ✅ |
 | U6 | Export the dry run and the results as CSV. | ✅ |
 | U7 | Move only some of the listed files, with checkboxes. | ⬜ Held items stay put, but there is no per-row selection |
-| U8 | Report how often the AI was right over time. | 🟡 Labels are kept and can be counted; there is no report screen |
+| U8 | Report how often the AI was right over time. | 🟡 After each answer the app shows how often it was right on the files checked. `AccuracyTests` measures it on a labelled set. There is no history |
 
 ---
 
@@ -78,13 +78,15 @@ Theme rules (R5) decide only whether a folder has one theme. They do not choose 
 | # | Requirement | Status |
 |---|---|---|
 | P1 | Whole files and full paths are never sent to the AI. | ✅ |
-| P2 | What is sent: file name, type, size, dates, parent and sibling names, document metadata, and up to 500 characters of text for text, PDF and Word files. | ✅ |
+| P2 | What is sent for each file: its name, type, size, dates and parent folder name, up to 5 neighbouring file names, its keywords, the web site it was downloaded from (never the full address), and up to 500 characters of its text. | ✅ |
 | P3 | With Ollama nothing leaves the Mac. | ✅ |
 | P4 | Saved corrections are not sent to cloud services. | ✅ |
 | P5 | The user can turn the text preview off. | ⬜ **Gap:** the preview is always included, also for OpenAI and Anthropic |
 | P6 | API keys are stored in the Keychain. | ⬜ **Gap:** they are in the app's preferences as plain text |
+| P7 | Saved corrections do not hold file text, and the user can clear them. | ✅ |
+| P8 | Files that are already filed are not sent to the AI again, unless the user asks. | ✅ |
 
-The profile (name, aliases, home region, known people) set in Settings is also part of the prompt.
+The user's name, aliases and home region are also part of the prompt. A known person is included only when the file's name or text mentions them.
 
 ---
 
