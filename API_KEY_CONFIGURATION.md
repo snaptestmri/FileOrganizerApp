@@ -7,13 +7,20 @@ Complete guide for configuring API keys for all LLM models in FileOrganizerApp.
 1. **Ollama** (Local AI) - No API key needed
 2. **OpenAI** (ChatGPT) - Requires API key
 3. **Anthropic** (Claude) - Requires API key
-4. **Fallback** (Rule-Based) - No API key needed
+
+The app needs one of these. There is no rule-based mode: without an available service, **Dry Run** tells you what to set up.
 
 ---
 
-## 🔑 API Key Configuration Methods
+## 🔑 Setting an API Key
 
-### Method 1: Using Terminal (UserDefaults)
+### In the app (recommended)
+
+Open **Settings**, paste the key, test it, and save it. You can also remove it there.
+
+### In Terminal
+
+The commands below are for the app bundle (`FileOrganizerApp.app`). When you start the app with `swift run`, macOS keeps its settings under another name: use `FileOrganizerApp` instead of `com.fileorganizer.app`.
 
 #### OpenAI API Key
 ```bash
@@ -39,35 +46,12 @@ defaults read com.fileorganizer.app anthropic_api_key
 defaults delete com.fileorganizer.app anthropic_api_key
 ```
 
-### Method 2: Using Swift Code (Programmatically)
+### Environment variable (evaluation tests only)
 
-```swift
-import Foundation
-
-// Set OpenAI API key
-UserDefaults.standard.set("sk-your-openai-api-key-here", forKey: "openai_api_key")
-
-// Set Anthropic API key
-UserDefaults.standard.set("sk-ant-your-anthropic-api-key-here", forKey: "anthropic_api_key")
-
-// Verify keys are set
-let openAIKey = UserDefaults.standard.string(forKey: "openai_api_key")
-let anthropicKey = UserDefaults.standard.string(forKey: "anthropic_api_key")
-
-// Remove keys
-UserDefaults.standard.removeObject(forKey: "openai_api_key")
-UserDefaults.standard.removeObject(forKey: "anthropic_api_key")
-```
-
-### Method 3: Environment Variables (For Testing)
+The app does not read keys from the environment. The [evaluation tests](FileOrganizerApp/Docs/Testing/EVALUATION.md) accept an OpenAI key this way:
 
 ```bash
-# Set environment variables
-export OPENAI_API_KEY="sk-your-openai-api-key-here"
-export ANTHROPIC_API_KEY="sk-ant-your-anthropic-api-key-here"
-
-# Run the app with environment variables
-swift run
+OPENAI_API_KEY="sk-..." swift test --filter ClassifierComparisonTests.testCompareAllWithOpenAIWhenKeyConfigured
 ```
 
 ---
@@ -109,16 +93,15 @@ swift run
    - Starts with: `sk-ant-`
    - Example: `sk-ant-api03-abc123def456...`
 
-3. **Default Model:** `claude-3-sonnet-20240229`
-   - Available models:
-     - `claude-3-opus-20240229` (Most capable, expensive)
-     - `claude-3-sonnet-20240229` (Balanced, default)
-     - `claude-3-haiku-20240307` (Fastest, cheapest)
-   - Can be changed in code: `AnthropicLLMService(apiKey: key, model: "claude-3-haiku-20240307")`
+3. **Default Model:** `claude-sonnet-5-6`
+   - Used for filing and for the key test in Settings
+   - Set in one place: `AnthropicLLMService.defaultModel`
+   - Anthropic retires old models, and requests to them then fail. Dates and replacements are on its [model list](https://platform.claude.com/docs/en/about-claude/model-deprecations).
 
 4. **Default Settings:**
-   - `maxTokens`: 500
-   - `temperature`: 0.3
+   - `maxTokens`: 4096. This includes the model's thinking, so a low limit can end the answer before any text.
+   - `effort`: `low`
+   - No `temperature`: current models reject it
 
 ### Ollama (Local - No API Key)
 
@@ -137,14 +120,12 @@ swift run
 
 3. **Download a Model:**
    ```bash
-   ollama pull llama3.2:3b
-   # or
-   ollama pull mistral:7b
+   ollama pull qwen2.5:7b
    ```
 
 4. **Default Settings:**
    - `baseURL`: `http://localhost:11434`
-   - `model`: `llama3.2:3b`
+   - `model`: `qwen2.5:7b`
    - `temperature`: 0.1
    - `topP`: 0.95
    - `topK`: 40
@@ -154,6 +135,8 @@ swift run
 ## ⚙️ Advanced Configuration
 
 ### Custom Model Selection
+
+The model is chosen in code, in `updateClassificationManager()` in `AIClassificationView.swift`. There is no setting for it yet.
 
 #### OpenAI
 ```swift
@@ -168,8 +151,8 @@ let llmService = OpenAILLMService(
 ```swift
 let llmService = AnthropicLLMService(
     apiKey: "sk-ant-...",
-    model: "claude-3-opus-20240229",  // Change model
-    maxTokens: 1000                   // Change max tokens
+    model: "claude-opus-5-6",  // Change model
+    maxTokens: 8000            // Change max tokens
 )
 ```
 
@@ -177,7 +160,7 @@ let llmService = AnthropicLLMService(
 ```swift
 let llmService = OllamaLLMService(
     baseURL: URL(string: "http://localhost:11434"),
-    model: "mistral:7b",      // Change model
+    model: "llama3.1:8b",     // Change model (pull it first)
     temperature: 0.2,         // Change temperature
     topP: 0.9,                // Change top_p
     topK: 50                  // Change top_k
@@ -201,8 +184,8 @@ defaults read com.fileorganizer.app anthropic_api_key
 
 #### In Swift:
 ```swift
-let hasOpenAI = UserDefaults.standard.string(forKey: "openai_api_key") != nil
-let hasAnthropic = UserDefaults.standard.string(forKey: "anthropic_api_key") != nil
+let hasOpenAI = !(UserDefaults.standard.string(forKey: "openai_api_key") ?? "").isEmpty
+let hasAnthropic = !(UserDefaults.standard.string(forKey: "anthropic_api_key") ?? "").isEmpty
 
 print("OpenAI configured: \(hasOpenAI)")
 print("Anthropic configured: \(hasAnthropic)")
@@ -211,7 +194,7 @@ print("Anthropic configured: \(hasAnthropic)")
 #### In App:
 - The service selection UI will show which services are available
 - Services with configured API keys will be enabled
-- Services without API keys will be disabled/grayed out
+- Services without API keys are marked "(Unavailable)" and cannot be chosen
 
 ---
 
@@ -281,10 +264,9 @@ let key = KeychainManager.shared.retrieve(for: "openai")
 
 | Service | API Key Required | Cost | Speed | Privacy | Models |
 |---------|-----------------|------|-------|---------|--------|
-| **Ollama** | ❌ No | Free | Medium | ✅ 100% Private | llama3.2, mistral, etc. |
+| **Ollama** | ❌ No | Free | Medium | ✅ 100% Private | qwen2.5:7b (default) |
 | **OpenAI** | ✅ Yes | Paid | Fast | ⚠️ Cloud | gpt-4, gpt-3.5-turbo |
-| **Anthropic** | ✅ Yes | Paid | Fast | ⚠️ Cloud | claude-3-opus, sonnet, haiku |
-| **Fallback** | ❌ No | Free | Instant | ✅ 100% Private | Rule-based |
+| **Anthropic** | ✅ Yes | Paid | Fast | ⚠️ Cloud | claude-sonnet-5-6 (default) |
 
 ---
 
@@ -312,14 +294,14 @@ let key = KeychainManager.shared.retrieve(for: "openai")
      -H "x-api-key: sk-ant-your-key-here" \
      -H "anthropic-version: 2023-06-01" \
      -H "Content-Type: application/json" \
-     -d '{"model":"claude-3-sonnet-20240229","max_tokens":10,"messages":[{"role":"user","content":"test"}]}'
+     -d '{"model":"claude-sonnet-5-6","max_tokens":1024,"messages":[{"role":"user","content":"test"}]}'
    ```
 
 ### Service Not Available in UI
 
 - Check if API key is configured
-- Restart the app after setting API key
-- Check console for error messages
+- If you set the key in Terminal, check that you used the right name (see above) and restart the app
+- Check the reason shown under **Needs Review**: failed requests are listed there
 
 ### Rate Limiting
 
@@ -337,25 +319,10 @@ let key = KeychainManager.shared.retrieve(for: "openai")
 
 ### Default Models
 - OpenAI: `gpt-4`
-- Anthropic: `claude-3-sonnet-20240229`
-- Ollama: `llama3.2:3b`
+- Anthropic: `claude-sonnet-5-6`
+- Ollama: `qwen2.5:7b`
 
 ### API Endpoints
 - OpenAI: `https://api.openai.com/v1/chat/completions`
 - Anthropic: `https://api.anthropic.com/v1/messages`
 - Ollama: `http://localhost:11434/api/generate`
-
----
-
-## 🎯 Next Steps
-
-1. **Set your API keys** using one of the methods above
-2. **Launch the app** and select your preferred service
-3. **Test classification** with a small batch of files
-4. **Monitor costs** if using cloud services
-5. **Consider Keychain migration** for production use
-
----
-
-**Note**: For production use, consider implementing Keychain storage for better security.
-

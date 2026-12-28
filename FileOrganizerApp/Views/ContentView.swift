@@ -1,20 +1,11 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var lastRunTime = UserDefaults.standard.string(forKey: "lastRunTime") ?? "Never"
-    @StateObject private var keywordStore = KeywordStore()
-
     var body: some View {
         NavigationView {
             List {
-                NavigationLink("Run Organizer") {
-                    FolderSelectionView(defaultMode: .keywords)
-                }
                 NavigationLink("AI Classification") {
-                    FolderSelectionView(defaultMode: .ai)
-                }
-                NavigationLink("Manage Keywords") {
-                    KeywordManagerView()
+                    FolderSelectionView()
                 }
                 NavigationLink("Duplicate Checker") {
                     DuplicateCheckerView()

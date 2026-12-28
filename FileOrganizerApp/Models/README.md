@@ -1,50 +1,67 @@
-# Models Directory Structure
+# Models Directory
 
-This directory contains all business logic, models, services, and constants for the File Organizer App.
-
-## Directory Organization
+Everything except the screens: data types, services, storage and constants.
 
 ```
 Models/
-├── Core/                          # Core data models
-│   ├── FileMetadata.swift         # File metadata extraction and structure
-│   ├── ClassificationResult.swift  # Classification result with method tracking
-│   └── KeywordEntry.swift        # Keyword entry data structure
+├── Core/
+│   ├── FileMetadata.swift            # What is known about a file; text preview
+│   ├── ClassificationResult.swift    # Folder, confidence, reason, needsReview
+│   ├── FileMoveResults.swift         # Counts for the summary
+│   └── UserProfile.swift             # Profile, known people, person and region results
 │
-├── Services/                      # Business logic services
-│   ├── Classification/           # Classification-related services
-│   │   ├── FileClassificationManager.swift  # Main classification orchestrator
-│   │   ├── FallbackClassifier.swift         # Rule-based fallback classifier
-│   │   └── ClassificationPromptBuilder.swift # LLM prompt construction
+├── Services/
+│   ├── AIClassifierMover.swift       # Plan, move and undo a run; move log
+│   ├── DryRun.swift                  # Dry run rows and CSV; names and clashes
+│   ├── FileScanning.swift            # Reading the disk; what to skip; hashes
+│   ├── DuplicateFinder.swift         # Files with identical content
+│   ├── TelemetryService.swift        # Local statistics, in memory
+│   ├── ABTestingService.swift        # Experiments; not connected to the app
+│   ├── iCloudFileManager.swift       # Placeholder; lists nothing
 │   │
-│   ├── LLM/                      # LLM service implementations
-│   │   ├── LLMService.swift       # LLM service protocol
-│   │   ├── OllamaLLMService.swift # Local Ollama implementation
-│   │   ├── OpenAILLMService.swift # OpenAI cloud implementation
-│   │   ├── AnthropicLLMService.swift # Anthropic Claude implementation
-│   │   └── FailingLLMService.swift # Forces rule-based fallback when LLM unavailable
+│   ├── Folders/
+│   │   ├── FolderTree.swift          # The folder as a tree; what is protected or filed
+│   │   ├── FolderPlanner.swift       # Which folders stay whole and which are opened
+│   │   ├── ThemeJudge.swift          # Do the contents have one theme?
+│   │   ├── NumberedName.swift        # "Part 1", "Part 2", "2023", "2024"
+│   │   ├── SystemFolders.swift       # Folders that never move
+│   │   └── FolderDecisionStore.swift # The user's choices about folders
 │   │
-│   ├── TelemetryService.swift    # Analytics and telemetry
-│   ├── ABTestingService.swift    # A/B testing framework
-│   ├── AIClassifierMover.swift   # AI-powered file mover
-│   ├── FileMover.swift           # Keyword-based file mover
-│   └── iCloudFileManager.swift   # iCloud file management
+│   ├── Classification/
+│   │   ├── FileClassificationManager.swift   # Ask, correct, check
+│   │   ├── ClassificationPromptBuilder.swift # The prompt
+│   │   ├── PastAnswers.swift                 # Reuse the user's earlier answers
+│   │   ├── OrganizePlanner.swift             # Folder + person + region
+│   │   ├── SubjectResolver.swift             # Whose document is it?
+│   │   ├── LocationResolver.swift            # Which region is it from?
+│   │   ├── OrganizePathBuilder.swift         # The final path
+│   │   ├── PhraseMatch.swift                 # Whole-word matching
+│   │   └── FallbackClassifier.swift          # Rules; evaluation and tests only
+│   │
+│   ├── LLM/
+│   │   ├── LLMService.swift          # Protocol
+│   │   ├── OllamaLLMService.swift    # On this Mac
+│   │   ├── OpenAILLMService.swift
+│   │   ├── AnthropicLLMService.swift
+│   │   ├── OrderedJSON.swift         # JSON with a fixed field order, for Ollama
+│   │   └── FailingLLMService.swift   # Always fails; stands in for a missing key
+│   │
+│   └── Evaluation/                   # Compare services on the same files
+│       ├── EvaluationConfig.swift
+│       ├── EvaluationModels.swift
+│       ├── ClassificationEvaluationHarness.swift
+│       └── ClassifierComparison.swift
 │
-├── Storage/                       # Data persistence
-│   └── KeywordStore.swift        # Keyword storage and persistence
+├── Storage/
+│   ├── LabelStore.swift              # Corrections and confirmations
+│   └── ProfileStore.swift            # Profile and known people
 │
-└── Constants/                    # Application constants
-    └── ClassificationConstants.swift # Classification categories, subfolders, extensions
+└── Constants/
+    ├── ClassificationConstants.swift # The folders; corrections of AI mistakes
+    ├── ClassificationSchema.swift    # Allowed answers, as a JSON schema
+    └── RegionCatalog.swift           # Region names and how to spot them
 ```
 
-## Design Principles
+Swift Package Manager picks up new files here by itself.
 
-1. **Separation of Concerns**: Models, services, storage, and constants are clearly separated
-2. **Modularity**: Related services are grouped in subdirectories
-3. **Testability**: Services are designed to be easily testable with dependency injection
-4. **Extensibility**: New LLM services or classifiers can be added without modifying existing code
-
-## Usage
-
-All files in subdirectories are automatically included in the Swift package. No special imports are needed - Swift Package Manager handles the module structure automatically.
-
+How the parts work together: [Design Document](../Docs/Architecture/DESIGN_DOCUMENT.md).

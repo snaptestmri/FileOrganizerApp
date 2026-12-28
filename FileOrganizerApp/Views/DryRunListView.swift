@@ -204,7 +204,7 @@ struct DryRunListView: View {
         if renamed > 0 { parts.append("\(renamed) of them renamed to avoid a name clash") }
         let dup = report.count(.alreadyThere)
         if dup > 0 { parts.append("\(dup) skipped: identical copy already there") }
-        let same = report.count(.noChange) + report.count(.noRule) + report.count(.leftInPlace)
+        let same = report.count(.noChange) + report.count(.leftInPlace)
         if same > 0 { parts.append("\(same) stay where they are") }
         return parts.joined(separator: " · ")
     }
@@ -226,7 +226,7 @@ struct DryRunListView: View {
         case .move: return .primary
         case .moveRenamed: return .orange
         case .alreadyThere, .needsReview, .needsPerson: return .orange
-        case .noChange, .noRule, .opened, .leftInPlace: return .secondary
+        case .noChange, .opened, .leftInPlace: return .secondary
         }
     }
 

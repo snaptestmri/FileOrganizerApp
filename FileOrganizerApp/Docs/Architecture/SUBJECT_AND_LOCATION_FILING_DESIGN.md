@@ -2,7 +2,7 @@
 
 Design for knowing **who the primary user is** (e.g. Mrinal Thigale, California) and filing documents **about other people** under their name, while keeping the existing **life-domain** taxonomy (`Career`, `Finance`, `Personal`, etc.).
 
-**Status:** Approved for implementation (product decisions locked in §12).
+**Status:** Phases 1–4 implemented; phase 5 (asking the LLM for person and region) is not. Product decisions are in §12. §1 describes the app before this design.
 
 ---
 
@@ -130,7 +130,7 @@ struct UserProfile: Codable, Equatable {
 
 **Default region behavior:** `homeRegion` is the baseline jurisdiction. It is used for classification hints and comparison. It is **not** repeated in every folder path. Only **non-default** detected regions become a path segment (§6.0).
 
-**Storage:** `~/Documents/file_organizer_profile.json` (same pattern as `KeywordStore`).
+**Storage:** `~/Documents/file_organizer_profile.json` (see `ProfileStore`; known people are in `file_organizer_known_people.json`).
 
 ### 4.2 `KnownPerson` (optional, phase 3)
 
@@ -531,3 +531,4 @@ Using profile: **Mrinal Thigale**, **California**, mixed Downloads:
 | 2026-05-21 | §12.4 refined: region path segment only when ≠ Settings default; §6.0 omit-default rule |
 | 2026-05-21 | **Implemented** in app: ProfileStore, SubjectResolver, LocationResolver, OrganizePathBuilder, Settings “About me”, AIClassifierMover paths |
 | 2026-12-26 | §12.5 new names are confirmed before filing; §12.6 whole-word matching |
+| 2026-12-27 | Whole folders take person and region from the folder name, or from 80% of the file names in them. The rule-based service and keyword organizer were removed; person and region are still found by the rules in §5 |

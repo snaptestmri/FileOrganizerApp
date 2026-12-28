@@ -22,7 +22,7 @@ This document outlines best practices for maintaining and extending the File Org
 ## Logging & Observability
 
 ### Current State
-- **Issue**: Using `print()` statements (82 instances) throughout the codebase
+- **Issue**: Using `print()` statements throughout the codebase
 - **Problem**: No log levels, no structured logging, difficult to filter/debug in production
 
 ### Best Practices
@@ -175,7 +175,8 @@ func classifyWithRetry(_ metadata: FileMetadata, maxRetries: Int = 3) async thro
 ### Current State
 - ⚠️ **Critical**: API keys passed as plain strings in initializers
 - ⚠️ **Issue**: No secure storage for sensitive data
-- ✅ Good: Metadata-only classification (privacy-friendly)
+- ✅ Good: Whole files and full paths are never sent. The prompt has metadata and up to 500 characters of text
+- ⚠️ **Issue**: The text preview cannot be turned off, also for cloud services
 
 ### Best Practices
 
@@ -430,15 +431,12 @@ struct TestFixtures {
 
 ```swift
 func testClassificationHandlesAPIFailure() async {
-    let mockService = MockLLMService()
-    mockService.shouldFail = true
-    mockService.error = ClassificationError.apiError("Network timeout")
-    
-    let manager = FileClassificationManager(llmService: mockService)
+    let manager = FileClassificationManager(llmService: StubLLMService.failingInstantly())
+    manager.useFallbackOnFailure = false   // as the app does
     let result = await manager.classifyFile(TestFixtures.sampleFileMetadata())
     
-    XCTAssertEqual(result.method, .fallback)
-    XCTAssertLessThan(result.confidence, 0.5)
+    XCTAssertTrue(result.needsReview)      // held for the user, not guessed
+    XCTAssertEqual(result.confidence, 0)
 }
 ```
 
@@ -573,15 +571,14 @@ func extractMetadataBatch(_ urls: [URL]) async -> [FileMetadata] {
 #### 1. Document Public APIs
 
 ```swift
-/// Classifies a file using LLM with automatic fallback to rule-based classification.
+/// Classifies a file with the AI service. Never throws: a failure is a result that needs review.
 ///
 /// - Parameters:
 ///   - metadata: The file metadata to classify
 /// - Returns: A `ClassificationResult` containing category, subfolder, confidence, and reasoning
-/// - Throws: `ClassificationError` if classification fails and fallback is disabled
 ///
-/// - Note: This method will automatically fall back to rule-based classification if LLM fails,
-///   unless `useFallbackOnFailure` is set to `false`.
+/// - Note: The app sets `useFallbackOnFailure` to `false`. Evaluation tools leave it on, and
+///   then get an answer from `FallbackClassifier` when the LLM fails.
 ///
 /// - Example:
 ///   ```swift
@@ -633,7 +630,7 @@ private func getAllFilesRecursively(from folderURL: URL) throws -> [URL] {
 
 ```swift
 // Good: Use @StateObject for owned objects
-@StateObject private var keywordStore = KeywordStore()
+@ObservedObject private var profileStore = ProfileStore.shared
 
 // Good: Use @ObservedObject for passed objects
 @ObservedObject var classificationManager: FileClassificationManager

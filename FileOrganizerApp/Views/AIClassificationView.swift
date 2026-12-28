@@ -103,16 +103,6 @@ struct AIClassificationView: View {
                             selectedServiceType = .anthropic
                             updateClassificationManager()
                         }
-                        
-                        ServiceOption(
-                            title: "Fallback (Rule-Based)",
-                            description: "Instant, always available. Pattern matching only.",
-                            isSelected: selectedServiceType == .fallback,
-                            isAvailable: true
-                        ) {
-                            selectedServiceType = .fallback
-                            updateClassificationManager()
-                        }
                     }
                 }
 
@@ -393,8 +383,6 @@ struct AIClassificationView: View {
                 selectedServiceType = .openai
             } else if checkAnthropicAvailable() {
                 selectedServiceType = .anthropic
-            } else {
-                selectedServiceType = .fallback
             }
             updateClassificationManager()
             refreshInterruptedLog()
@@ -405,9 +393,20 @@ struct AIClassificationView: View {
         case ollama
         case openai
         case anthropic
-        case fallback
     }
     
+    /// Why the selected service cannot be used right now. Nil when it can.
+    private func serviceProblem() -> String? {
+        switch selectedServiceType {
+        case .ollama:
+            return checkOllamaAvailable() ? nil : "Ollama is not running. Start it, or add an OpenAI or Anthropic API key in Settings."
+        case .openai:
+            return checkOpenAIAvailable() ? nil : "Add an OpenAI API key in Settings first."
+        case .anthropic:
+            return checkAnthropicAvailable() ? nil : "Add an Anthropic API key in Settings first."
+        }
+    }
+
     private func checkOllamaAvailable() -> Bool {
         // Quick check if Ollama is available
         let url = URL(string: "http://localhost:11434/api/tags")!
@@ -430,12 +429,12 @@ struct AIClassificationView: View {
     
     private func checkOpenAIAvailable() -> Bool {
         // Check if OpenAI API key is configured
-        return UserDefaults.standard.string(forKey: "openai_api_key") != nil
+        return UserDefaults.standard.string(forKey: "openai_api_key")?.isEmpty == false
     }
     
     private func checkAnthropicAvailable() -> Bool {
         // Check if Anthropic API key is configured
-        return UserDefaults.standard.string(forKey: "anthropic_api_key") != nil
+        return UserDefaults.standard.string(forKey: "anthropic_api_key")?.isEmpty == false
     }
     
     // MARK: - CSV Export
@@ -513,8 +512,6 @@ struct AIClassificationView: View {
             } else {
                 llmService = FailingLLMService(errorMessage: "Anthropic API key not configured")
             }
-        case .fallback:
-            llmService = FailingLLMService()
         }
         
         let promptBuilder = ClassificationPromptBuilder()
@@ -527,16 +524,20 @@ struct AIClassificationView: View {
         classificationManager = FileClassificationManager(
             llmService: llmService,
             telemetryService: TelemetryService.shared,
-            fallbackClassifier: FallbackClassifier(),
             promptBuilder: promptBuilder
         )
-        classificationManager?.useFallbackOnFailure = true
+        // Files the AI cannot place wait for review instead of being filed by rules.
+        classificationManager?.useFallbackOnFailure = false
     }
     
     private func startClassification() {
         updateClassificationManager()   // picks up labels saved since the last run
         guard let manager = classificationManager else {
             showError(message: "Please select a classification service")
+            return
+        }
+        if let problem = serviceProblem() {
+            showError(message: problem)
             return
         }
         

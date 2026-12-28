@@ -1,901 +1,225 @@
-# AI File Classification - Design Document
+# File Organizer — Design Document
 
-## 📋 Table of Contents
+Updated 2026-12-27. Diagrams are in [ARCHITECTURE_BLOCKS.md](ARCHITECTURE_BLOCKS.md); what the app must do is in the [requirements](../Guides/LLM_CLASSIFICATION_REQUIREMENTS.md).
 
-1. [Overview](#overview)
-2. [System Architecture](#system-architecture)
-3. [Component Design](#component-design)
-4. [Data Flow](#data-flow)
-5. [Class Diagrams](#class-diagrams)
-6. [Sequence Diagrams](#sequence-diagrams)
-7. [API Contracts](#api-contracts)
-8. [Error Handling](#error-handling)
-9. [Performance Considerations](#performance-considerations)
-10. [Security & Privacy](#security--privacy)
+## Contents
 
----
-
-## Overview
-
-### Purpose
-The AI File Classification system intelligently organizes files using LLM-based classification, supporting both online (cloud) and offline (local) modes.
-
-### Key Features
-- **Metadata-only classification** - No file content sent to LLM
-- **Multiple classifier backends** - Ollama (local), OpenAI (cloud), Rule-based (fallback)
-- **Offline support** - Works without internet connection
-- **Batch processing** - Efficient handling of multiple files
-- **Progress tracking** - Real-time updates during classification
-
-### Design Principles
-1. **Privacy First** - Only metadata, never file content
-2. **Offline Capable** - Local LLM support for complete privacy
-3. **Extensible** - Easy to add new classifier providers
-4. **Resilient** - Automatic fallback chain
-5. **User Control** - User selects classifier and reviews results
+1. [Overview](#1-overview)
+2. [Architecture](#2-architecture)
+3. [A run, step by step](#3-a-run-step-by-step)
+4. [Components](#4-components)
+5. [Data types](#5-data-types)
+6. [Error handling](#6-error-handling)
+7. [Storage](#7-storage)
+8. [Privacy and security](#8-privacy-and-security)
+9. [Performance](#9-performance)
+10. [Extending the app](#10-extending-the-app)
+11. [Testing](#11-testing)
+12. [Known gaps](#12-known-gaps)
 
 ---
 
-## System Architecture
+## 1. Overview
 
-### High-Level Architecture
+The app files the contents of a folder by what each item is for: Career, Finance, Legal, Personal, Media or Projects. An AI service decides; the user reviews a dry run before anything moves.
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        User Interface Layer                      │
-├─────────────────────────────────────────────────────────────────┤
-│  ContentView → FolderSelectionView → AIClassificationView       │
-│                    ↓                        ↓                    │
-│              OrganizationMode          Classifier Selection      │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                      Business Logic Layer                        │
-├─────────────────────────────────────────────────────────────────┤
-│  AIClassifierMover  │  FileMetadata  │  FileClassificationManager│
-│         ↓                  ↓                    ↓                │
-│   File Organization   Metadata Extraction   Classification      │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                      Classification Layer                        │
-├─────────────────────────────────────────────────────────────────┤
-│  LLMService Protocol (Interface)                                │
-│         ├── OllamaLLMService (Local, Offline)                    │
-│         ├── OpenAILLMService (Cloud, Online)                     │
-│         ├── AnthropicLLMService (Cloud, Online)                  │
-│         └── MockLLMService (Testing)                             │
-│  FallbackClassifier (Rule-Based, Always Available)              │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                      External Services                           │
-├─────────────────────────────────────────────────────────────────┤
-│  Ollama Server (localhost:11434)  │  OpenAI API (api.openai.com)│
-│  Local LLM Models                 │  Cloud LLM Service          │
-└─────────────────────────────────────────────────────────────────┘
-```
+### Principles
 
-### Component Interaction Flow
-
-```
-┌──────────────┐
-│   User       │
-└──────┬───────┘
-       │
-       │ 1. Select Folder
-       ▼
-┌─────────────────────┐
-│ FolderSelectionView │
-└──────┬──────────────┘
-       │
-       │ 2. Choose Mode (AI/Keywords)
-       ▼
-┌──────────────────────┐
-│ AIClassificationView │
-└──────┬───────────────┘
-       │
-       │ 3. Select Classifier
-       ▼
-┌──────────────────────┐
-│ FileClassificationManager │──┐
-└──────┬─────────────────────┘  │
-       │                  │ 4. Get Available
-       │                  │    Classifiers
-       │                  │
-       │ 5. Start Classification
-       ▼                  │
-┌──────────────────────┐  │
-│ AIClassifierMover    │  │
-└──────┬───────────────┘  │
-       │                  │
-       │ 6. Extract Metadata
-       ▼                  │
-┌──────────────────────┐  │
-│ FileMetadata         │  │
-└──────┬───────────────┘  │
-       │                  │
-       │ 7. Classify
-       ▼                  │
-┌──────────────────────┐  │
-│ LLMService           │◄─┘
-│ (Ollama/OpenAI/Anthropic/Mock) │
-│ FallbackClassifier   │
-└──────┬───────────────┘
-       │
-       │ 8. Return Classification
-       ▼
-┌──────────────────────┐
-│ Move Files            │
-└──────────────────────┘
-```
+1. **Nothing moves unseen.** Every run starts as a dry run.
+2. **No guessing.** If the AI is unsure or fails, the item stays put and waits for the user.
+3. **Folders stay whole** until their contents have different themes.
+4. **System folders never move.**
+5. **Everything can be undone**, even after a crash.
+6. **Private by default.** With Ollama nothing leaves the Mac.
 
 ---
 
-## Component Design
+## 2. Architecture
 
-### 1. User Interface Components
-
-#### FolderSelectionView
-```
-┌─────────────────────────────────────────┐
-│         FolderSelectionView              │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - selectedFolderPath: String            │
-│  - organizationMode: OrganizationMode    │
-│  - showOrganizer: Bool                   │
-│  - showAIClassifier: Bool                 │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  - selectFolder()                        │
-│  - runOrganizer()                        │
-└─────────────────────────────────────────┘
-```
-
-**Responsibilities:**
-- Folder selection UI
-- Mode selection (Keyword vs AI)
-- Navigation to appropriate organizer view
-
-#### AIClassificationView
-```
-┌─────────────────────────────────────────┐
-│       AIClassificationView              │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - classificationManager: FileClassificationManager  │
-│  - selectedServiceType: ServiceType      │
-│  - isRunning: Bool                       │
-│  - progress: Double                      │
-│  - classifications: [(Metadata, Result)] │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  - startClassification()                │
-│  - stopClassification()                  │
-│  - addActivity()                         │
-└─────────────────────────────────────────┘
-```
-
-**Responsibilities:**
-- Display available classifiers
-- Show classification progress
-- Display results and activities
-- Handle user interactions
-
-### 2. Business Logic Components
-
-#### AIClassifierMover
-```
-┌─────────────────────────────────────────┐
-│         AIClassifierMover               │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - sourceFolder: URL                     │
-│  - baseTargetFolder: URL                 │
-│  - classificationManager: FileClassificationManager │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + runWithProgress(                      │
-│      progressCallback,                   │
-│      classificationCallback              │
-│    ) async throws -> FileMoveResults     │
-└─────────────────────────────────────────┘
-```
-
-**Responsibilities:**
-- Extract file metadata
-- Batch files for classification
-- Coordinate classification and file movement
-- Track progress and report results
-
-#### FileMetadata
-```
-┌─────────────────────────────────────────┐
-│           FileMetadata                  │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - fileName: String                      │
-│  - fileExtension: String                 │
-│  - fileSize: Int64                       │
-│  - modificationDate: Date?               │
-│  - fileType: String?                     │
-│  - parentFolder: String?                 │
-│  - siblingFiles: [String]?               │
-│  - commonPatterns: [String]              │
-│  - contentPreview: String? (optional)    │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + extract(from: URL) -> FileMetadata?   │
-│  + toJSONString() -> String?             │
-│  + toDescription() -> String             │
-└─────────────────────────────────────────┘
-```
-
-**Responsibilities:**
-- Extract metadata from files
-- Format metadata for LLM consumption
-- Provide human-readable descriptions
-
-### 3. Classification Layer
-
-#### LLMService Protocol
-```
-┌─────────────────────────────────────────┐
-│        LLMService Protocol              │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  + isAvailable: Bool { get }             │
-│  + name: String { get }                  │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + classify(metadata)                   │
-│      async throws -> ClassificationResult│
-│  + classifyBatch(metadata)               │
-│      async throws -> [ClassificationResult]│
-└─────────────────────────────────────────┘
-```
-
-**Implementations:**
-
-```
-┌──────────────────────┐
-│  LLMService          │
-└──────────┬───────────┘
-           │
-    ┌──────┴──────┬──────────────┐
-    │             │              │
-    ▼             ▼              ▼
-┌──────────┐ ┌──────────┐ ┌──────────────┐
-│ OllamaLLM │ │ OpenAILLM │ │ Fallback    │
-│ Service   │ │ Service   │ │ Classifier  │
-└───────────┘ └───────────┘ └─────────────┘
-```
-
-#### OllamaLLMService
-```
-┌─────────────────────────────────────────┐
-│         OllamaLLMService                │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - baseURL: URL (localhost:11434)        │
-│  - model: String (e.g., "llama3.2:3b")  │
-│  - temperature: Double                   │
-│  - topP: Double                           │
-│  - topK: Int                              │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + generateCompletion(prompt) -> String │
-└─────────────────────────────────────────┘
-```
-
-**Communication:**
-```
-OllamaLLMService → HTTP POST → Ollama Server
-                    ↓
-              JSON Response
-                    ↓
-         ClassificationResult
-```
-
-#### OpenAILLMService
-```
-┌─────────────────────────────────────────┐
-│         OpenAILLMService                │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - apiKey: String                        │
-│  - model: String (e.g., "gpt-4")        │
-│  - maxTokens: Int                        │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + generateCompletion(prompt) -> String │
-└─────────────────────────────────────────┘
-```
-
-**Communication:**
-```
-OpenAILLMService → HTTPS POST → OpenAI API
-                      ↓
-                JSON Response
-                      ↓
-           ClassificationResult
-```
-
-#### FallbackClassifier
-```
-┌─────────────────────────────────────────┐
-│       FallbackClassifier               │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  (No external dependencies)              │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + classify(metadata) -> Result          │
-│  + determineCategoryFromExtension()      │
-│  + determineSubfolder()                  │
-└─────────────────────────────────────────┘
-```
-
-**Logic:**
-```
-File Extension → Category Mapping
-File Name Patterns → Subfolder Mapping
-No external calls - instant classification
-```
-
-#### FileClassificationManager
-```
-┌─────────────────────────────────────────┐
-│     FileClassificationManager          │
-├─────────────────────────────────────────┤
-│ Properties:                              │
-│  - llmService: LLMService                │
-│  - fallbackClassifier: FallbackClassifier│
-│  - promptBuilder: ClassificationPromptBuilder│
-│  - telemetryService: TelemetryService    │
-├─────────────────────────────────────────┤
-│ Methods:                                 │
-│  + classifyFile(metadata) -> Result      │
-│  + classifyFiles([metadata]) -> [Result]│
-└─────────────────────────────────────────┘
-```
-
-**Fallback Chain:**
-```
-1. Try LLMService (Ollama/OpenAI/Anthropic)
-2. FallbackClassifier (always available)
-```
+| Layer | Contents |
+|---|---|
+| **Views** | `ContentView` (sidebar), `FolderSelectionView`, `AIClassificationView`, `DryRunListView`, `DuplicateCheckerView`, `iCloudFileBrowserView`, `SettingsView` |
+| **Organizer** | `AIClassifierMover` plans, moves and undoes. `DryRunPlanner` works out names and clashes. `FileScanning` reads the disk |
+| **Folders** | `FolderTree`, `FolderPlanner`, `ThemeJudge`, `SystemFolders`, `FolderDecisionStore` |
+| **Classification** | `FileMetadata`, `FileClassificationManager`, `ClassificationPromptBuilder`, `PastAnswers`, `ClassificationSchema` |
+| **Destination** | `OrganizePlanner`, `SubjectResolver`, `LocationResolver`, `OrganizePathBuilder` |
+| **AI services** | `LLMService` protocol: `OllamaLLMService`, `OpenAILLMService`, `AnthropicLLMService` |
+| **Storage** | `ProfileStore`, `LabelStore`, `FolderDecisionStore`, move logs |
+| **Evaluation** | `ClassificationEvaluationHarness` and related types. Used from tests, not from the app |
 
 ---
 
-## Data Flow
+## 3. A run, step by step
 
-### Classification Request Flow
+1. **Choose.** The user picks a folder and a service. The app selects the first one available: Ollama, then OpenAI, then Anthropic. If the chosen service is not available, it says what to set up and stops.
+2. **Read the tree.** `FolderTree` marks system folders, code projects and folders the app made earlier, so they are left alone.
+3. **Plan folders.** `FolderPlanner` applies the user's saved choices and the theme rules: move whole, open, or leave in place.
+4. **Classify.** Each whole folder once, then the loose files in batches of 10.
+5. **Work out destinations.** `OrganizePlanner` adds the person and region.
+6. **Build the dry run.** `buildPlan` finds name clashes and identical copies, and holds everything uncertain.
+7. **Review.** The user corrects, confirms, or decides about folders. The dry run is rebuilt from the answers already received.
+8. **Move.** Each move is written to the log first. A folder whose contents changed since the dry run is skipped.
+9. **Undo**, if wanted. Newest move first, never overwriting.
 
-```
-┌──────────┐
-│   File  │
-└────┬─────┘
-     │
-     │ 1. Extract Metadata
-     ▼
-┌──────────────┐
-│ FileMetadata │
-│  - fileName  │
-│  - size      │
-│  - type      │
-│  - dates     │
-│  - patterns  │
-└────┬─────────┘
-     │
-     │ 2. Build Prompt
-     ▼
-┌──────────────┐
-│   Prompt     │
-│  "Classify   │
-│   this file  │
-│   based on   │
-│   metadata"  │
-└────┬─────────┘
-     │
-     │ 3. Send to LLM
-     ▼
-┌──────────────┐
-│ LLMService   │
-│  (Ollama/    │
-│   OpenAI/    │
-│   Anthropic/ │
-│   Mock)      │
-│ FallbackClassifier │
-└────┬─────────┘
-     │
-     │ 4. Get Response
-     ▼
-┌──────────────┐
-│ Classification│
-│   Result     │
-│  - category  │
-│  - subfolder │
-│  - confidence│
-└────┬─────────┘
-     │
-     │ 5. Move File
-     ▼
-┌──────────────┐
-│ Organized    │
-│   File       │
-└──────────────┘
-```
+### Dry run actions
 
-### Batch Processing Flow
-
-```
-Files: [File1, File2, ..., FileN]
-         │
-         │ Group into batches (size: 10)
-         ▼
-    ┌─────────┐
-    │ Batch 1 │ → Classify → Results 1
-    │ Batch 2 │ → Classify → Results 2
-    │ Batch 3 │ → Classify → Results 3
-    │   ...   │
-    └─────────┘
-         │
-         │ Merge Results
-         ▼
-    All Classifications
-         │
-         │ Move Files
-         ▼
-    Organized Files
-```
+| Action | Moves? | Tab |
+|---|---|---|
+| Move, Move (renamed) | Yes | Will Move |
+| Needs review | No | Needs Review |
+| Needs review: new name | No, asks whether this is another person | Needs Review |
+| Skip: identical copy already there | No | Won't Move |
+| Opened: different themes | The folder itself does not; its contents have their own rows | Won't Move |
+| Left in place | No | Won't Move |
+| No change: already in place | No | Won't Move |
 
 ---
 
-## Class Diagrams
+## 4. Components
 
-### Core Classification Classes
+### AIClassifierMover
 
-```
-┌─────────────────────┐
-│   LLMService        │ (Protocol)
-│  + generateCompletion() │
-└──────────┬──────────┘
-           │
-    ┌──────┴──────┬──────────────┐
-    │             │              │
-    ▼             ▼              ▼
-┌──────────┐ ┌──────────┐ ┌──────────────┐
-│ OllamaLLM│ │ OpenAILLM│ │ Fallback    │
-│ Service  │ │ Service  │ │ Classifier   │
-└──────────┘ └──────────┘ └──────────────┘
-```
+| Method | Purpose |
+|---|---|
+| `classifyAll(reusing:)` | Decide which folders stay whole, then classify. Changes nothing on disk |
+| `buildPlan(from:)` | Turn classified items into moves and a `DryRunReport` |
+| `correcting(_:category:subfolder:)`, `confirming(_:)` | Apply the user's answer to an item |
+| `choose(_:for:)` | Save the user's choice about a folder |
+| `applyMoves(_:)` | Move and log |
+| `undo(logAt:)` | Move back |
 
-### Data Model Classes
+`runWithProgress` plans and moves without a review. It is kept for tests; the app does not use it.
 
-```
-┌─────────────────────┐
-│   FileMetadata      │
-│  - fileName         │
-│  - fileSize         │
-│  - fileType         │
-│  - dates            │
-│  - patterns         │
-│  + extract()        │
-│  + toJSONString()   │
-└──────────┬──────────┘
-           │
-           │ uses
-           ▼
-┌─────────────────────┐
-│ ClassificationResult│
-│  - category         │
-│  - subfolder        │
-│  - confidence       │
-│  - reasoning        │
-└─────────────────────┘
-```
+### FileClassificationManager
 
-### Manager Classes
+`classifyFile(_:)` returns the user's own answer if there is one for this file. Otherwise it asks the AI, corrects known mistakes (`normalizeLLMClassification`) and checks the answer against the schema.
 
-```
-┌─────────────────────┐
-│ FileClassificationManager │
-│  - llmService: LLMService  │
-│  - fallbackClassifier      │
-│  - promptBuilder           │
-│  + classifyFile()          │
-└──────────┬─────────────────┘
-           │
-           │ uses
-           ▼
-┌─────────────────────┐
-│  LLMService         │
-│  FallbackClassifier │
-└─────────────────────┘
-```
+`useFallbackOnFailure` decides what happens when that fails:
+
+| Value | Used by | Result |
+|---|---|---|
+| `false` | The app | Personal/General with confidence 0 and the reason, so the file is held for review |
+| `true` (default) | Evaluation tools and tests | `FallbackClassifier` answers with rules |
+
+### FolderPlanner and ThemeJudge
+
+`RuleThemeJudge` answers one theme, different themes, or unsure. Unsure folders are kept together and held for review. An AI theme test is planned (phase 3). See [FOLDER_BUNDLE_DESIGN.md](FOLDER_BUNDLE_DESIGN.md).
+
+### SystemFolders
+
+`isOffLimits` is true for folders whose contents may never be touched. `isFixed` is true for folders that may not move but whose contents may be organized when the user chooses them. Both compare locations, not names.
+
+### SubjectResolver and LocationResolver
+
+Decide whether a document is about the user or someone in Known People, and which region it is from. New names are only suggested; the user confirms them. See [SUBJECT_AND_LOCATION_FILING_DESIGN.md](SUBJECT_AND_LOCATION_FILING_DESIGN.md).
 
 ---
 
-## Sequence Diagrams
-
-### AI Classification Sequence
-
-```
-User    AIClassificationView    FileClassificationManager    AIClassifierMover    LLMService    FileSystem
- │              │                       │                    │                  │              │
- │──Select Folder──────────────────────>│                    │                  │              │
- │              │                       │                    │                  │              │
- │──Start Classification───────────────>│                    │                  │              │
- │              │                       │                    │                  │              │
- │              │──Start Processing────>│                    │                  │              │
- │              │                       │                    │                  │              │
- │              │                       │──Extract Metadata──>│                  │              │
- │              │                       │                    │──Read File───────>│              │
- │              │                       │                    │<──Metadata────────│              │
- │              │                       │                    │                  │              │
- │              │                       │──Classify──────────>│                  │              │
- │              │                       │                    │                  │              │
- │              │                       │                    │──Generate─────────>│              │
- │              │                       │                    │                  │──Process─────>│
- │              │                       │                    │<──Result──────────│              │
- │              │                       │<──Classification────│                  │              │
- │              │<──Progress Update─────│                    │                  │              │
- │              │                       │                    │                  │              │
- │              │                       │──Move File─────────>│                  │              │
- │              │                       │                    │                  │──Move───────>│
- │              │                       │                    │                  │<──Success────│
- │              │<──Progress Update─────│                    │                  │              │
- │              │                       │                    │                  │              │
- │<──Results─────────────────────────────│                    │                  │              │
-```
-
-### Fallback Chain Sequence
-
-```
-AIClassificationView    FileClassificationManager    OllamaLLM    Fallback    OpenAILLM
- │              │              │              │            │          │
- │──Get Classifier─────────────>│              │            │          │
- │              │              │              │            │          │
- │              │──Try Ollama──>│              │            │          │
- │              │              │──Check──────>│            │          │
- │              │              │<──Unavailable│            │          │
- │              │              │              │            │          │
- │              │──Try Rule────>│              │            │          │
- │              │              │              │──Available>│          │
- │              │<──Return──────│              │            │          │
- │<──Classifier─────────────────│              │            │          │
-```
-
----
-
-## API Contracts
-
-### LLMService Protocol
+## 5. Data types
 
 ```swift
 protocol LLMService {
     func generateCompletion(prompt: String) async throws -> String
 }
-```
 
-**Note:** `LLMService` only handles prompt generation. Classification logic is handled by `FileClassificationManager` which uses `LLMService` for LLM calls and `FallbackClassifier` for rule-based classification.
-
-### ClassificationResult
-
-```swift
-struct ClassificationResult: Codable {
-    let category: String      // e.g., "Documents", "Media", "Work"
-    let subfolder: String     // e.g., "Invoices", "Photos", "Reports"
-    let confidence: Double    // 0.0 to 1.0
-    let reasoning: String?   // Optional explanation
+struct ClassificationResult {
+    let category: String
+    let subfolder: String
+    let confidence: Double          // 0.0 to 1.0
+    let reasoning: String?
+    var method: ClassificationMethod // llm, fallback, hybrid, user
+    var needsReview: Bool           // under 0.70, or 0.80 for Personal/General
 }
 ```
 
-### FileMetadata
+| Type | Holds |
+|---|---|
+| `FileMetadata` | What is known about a file or folder. `fullPath` is always nil |
+| `OrganizeDestination` | Classification, person and region |
+| `PlannedMove` | One item, its destination and the user's answer |
+| `FolderBundle`, `FolderMove` | A folder or numbered set that moves as one |
+| `DryRunRow`, `DryRunReport` | What the user sees, and the CSV |
+| `MoveLog` | From and to for every move |
+| `FileMoveResults` | Counts for the summary |
 
-```swift
-struct FileMetadata: Codable {
-    let fileName: String
-    let fileExtension: String
-    let fileSize: Int64
-    let fileSizeFormatted: String
-    let modificationDate: Date?
-    let fileType: String?
-    let parentFolder: String?
-    let siblingFiles: [String]?
-    let commonPatterns: [String]
-    let contentPreview: String?  // Optional, only for text files
-}
-```
-
-### Prompt Template
-
-```
-Analyze this file metadata and classify it into a category and subfolder.
-
-File Information:
-- Name: {fileName}
-- Extension: {fileExtension}
-- Size: {fileSizeFormatted}
-- Type: {fileType}
-- Modified: {modificationDate}
-- Parent Folder: {parentFolder}
-- Patterns: {commonPatterns}
-
-{contentPreview if available}
-
-Based on this information, classify the file into:
-1. A category (e.g., "Documents", "Media", "Work", "Personal", "Projects", "Archive")
-2. A subfolder within that category (e.g., "Financial", "Photos", "Reports", "Invoices")
-
-Respond in JSON format:
-{
-    "category": "category_name",
-    "subfolder": "subfolder_name",
-    "confidence": 0.0-1.0,
-    "reasoning": "brief explanation"
-}
-```
+The AI must answer with JSON containing `category`, `subfolder`, `confidence` and `reasoning`, using one of the 36 allowed folders.
 
 ---
 
-## Error Handling
+## 6. Error handling
 
-### Error Types
-
-```
-┌──────────────────────┐
-│ ClassificationError   │ (Enum)
-├──────────────────────┤
-│ - apiError(String)   │
-│ - parseError(String) │
-│ - unavailable(String)│
-└──────────────────────┘
-```
-
-### Error Handling Flow
-
-```
-┌─────────────────────────────────────────┐
-│         Error Handling Strategy         │
-├─────────────────────────────────────────┤
-│ 1. API Error                            │
-│    → Retry with exponential backoff    │
-│    → Fallback to next classifier       │
-│                                         │
-│ 2. Parse Error                          │
-│    → Log error                          │
-│    → Skip file                          │
-│    → Continue with next file           │
-│                                         │
-│ 3. Unavailable Service                  │
-│    → Try next classifier in chain      │
-│    → Use RuleBased as final fallback   │
-│                                         │
-│ 4. File System Error                    │
-│    → Log error                          │
-│    → Increment error count              │
-│    → Continue processing                │
-└─────────────────────────────────────────┘
-```
-
-### Retry Logic
-
-```
-Attempt 1 → Wait 1s → Attempt 2 → Wait 2s → Attempt 3 → Fallback
-```
+| Problem | What happens |
+|---|---|
+| Service not available at the start | A message says what to set up. Nothing runs |
+| Request fails, times out, or the key is wrong | The file is held for review with the reason |
+| Answer cannot be read, or names an unknown folder | Same |
+| Ollama timeout | Up to 2 retries first |
+| Folder cannot be read | Left in place |
+| Same name at the destination | Renamed, or skipped if the content is identical. Folders are never merged |
+| File gone, or folder changed, since the dry run | Skipped |
+| The app quits while moving | The next run in that folder offers **Undo Interrupted Run** |
+| No log can be written | Nothing moves |
 
 ---
 
-## Performance Considerations
+## 7. Storage
 
-### Optimization Strategies
-
-```
-┌─────────────────────────────────────────┐
-│      Performance Optimizations          │
-├─────────────────────────────────────────┤
-│ 1. Batch Processing                     │
-│    - Group 10-20 files per API call     │
-│    - Reduces API overhead                │
-│                                         │
-│ 2. Parallel Processing                  │
-│    - Process multiple batches concurrently│
-│    - Use async/await for concurrency    │
-│                                         │
-│ 3. Caching                               │
-│    - Cache classifications by filename  │
-│    - Avoid re-classifying similar files │
-│                                         │
-│ 4. Metadata Extraction                   │
-│    - Extract once, reuse                 │
-│    - Lazy loading for large folders     │
-│                                         │
-│ 5. Progress Reporting                   │
-│    - Throttle updates (max 10/sec)      │
-│    - Batch UI updates                    │
-└─────────────────────────────────────────┘
-```
-
-### Performance Metrics
-
-```
-┌─────────────────────────────────────────┐
-│         Target Performance               │
-├─────────────────────────────────────────┤
-│ Rule-Based:  < 10ms per file            │
-│ Ollama:      100-500ms per file          │
-│ OpenAI:      200-1000ms per file         │
-│                                         │
-│ Batch Size:  10-20 files optimal         │
-│ Max Concurrent: 3-5 batches             │
-└─────────────────────────────────────────┘
-```
+| What | Where |
+|---|---|
+| Move logs | `.fileorganizer/` inside the organized folder |
+| Corrections and confirmations | `~/Library/Application Support/FileOrganizerApp/labels.jsonl` |
+| Folder choices | `~/Library/Application Support/FileOrganizerApp/folder-decisions.jsonl` |
+| Profile and known people | `~/Documents/file_organizer_profile.json`, `~/Documents/file_organizer_known_people.json` |
+| API keys | App preferences (`UserDefaults`), as plain text |
 
 ---
 
-## Security & Privacy
+## 8. Privacy and security
 
-### Privacy Model
+| Service | Where the prompt goes |
+|---|---|
+| Ollama | `localhost:11434`, on this Mac |
+| OpenAI | `api.openai.com` |
+| Anthropic | `api.anthropic.com` |
 
-```
-┌─────────────────────────────────────────┐
-│         Privacy Architecture             │
-├─────────────────────────────────────────┤
-│ ✅ Metadata Only                         │
-│    - Filename, size, dates, type        │
-│    - NO file content                     │
-│                                         │
-│ ✅ Local Processing                      │
-│    - Ollama runs on localhost            │
-│    - No data leaves device               │
-│                                         │
-│ ✅ Optional Cloud                        │
-│    - User explicitly chooses             │
-│    - Clear privacy warnings              │
-│                                         │
-│ ✅ Secure Storage                        │
-│    - API keys in Keychain                │
-│    - No credentials in logs              │
-└─────────────────────────────────────────┘
-```
-
-### Data Flow Privacy
-
-```
-┌──────────┐
-│   File   │
-└────┬─────┘
-     │
-     │ Extract ONLY metadata
-     ▼
-┌──────────────┐
-│ FileMetadata │ ← No content, only metadata
-└────┬─────────┘
-     │
-     │ Send to classifier
-     ▼
-┌──────────────┐
-│ LLMService   │
-│  (Local or   │
-│   Cloud)     │
-└──────────────┘
-```
+The prompt contains the file's metadata, up to 500 characters of text from text, PDF and Word files, and the user's profile and known people. It never contains the whole file or the full path. Earlier answers are included only with Ollama.
 
 ---
 
-## Extension Points
+## 9. Performance
 
-### Adding New Classifiers
-
-```
-1. Implement LLMService protocol
-2. Create FileClassificationManager with new service
-3. Configure in settings (if needed)
-4. Test with sample files
-```
-
-### Custom Classification Rules
-
-```
-1. Extend FallbackClassifier
-2. Add custom pattern matching
-3. Define category mappings
-4. Integrate with existing system
-```
+- Files are classified in batches of 10 concurrent requests. Stop takes effect between batches.
+- A whole folder costs one request, however many files it holds.
+- After a correction or a folder choice, answers already received are reused.
+- The duplicate checker compares sizes first and hashes only files of equal size.
 
 ---
 
-## Testing Strategy
+## 10. Extending the app
 
-### Unit Tests
-- FileMetadata extraction
-- Classification result parsing
-- Error handling
-- Batch processing logic
+**Add an AI service:** implement `LLMService`, then add it to `ServiceType`, `serviceProblem()` and `updateClassificationManager()` in `AIClassificationView`, and to Settings if it needs a key.
 
-### Integration Tests
-- Ollama connectivity
-- OpenAI API calls
-- File movement operations
-- Progress tracking
+**Add a folder to the taxonomy:** edit `ClassificationConstants.personalDomainSubfolders`. The schema and the folder list in the prompt follow from it. Add a routing hint to the prompt if the name is not self-explanatory.
 
-### End-to-End Tests
-- Complete classification workflow
-- Fallback chain behavior
-- UI interactions
-- Error recovery
+**Protect another folder:** add it to `SystemFolders` with a test in `SystemFoldersTests`.
 
 ---
 
-## Future Enhancements
+## 11. Testing
 
-1. **Learning System** - Learn from user corrections
-2. **Custom Prompts** - User-defined classification rules
-3. **Image Classification** - Vision models for images
-4. **Document Understanding** - Extract metadata from PDFs
-5. **Smart Renaming** - Suggest better filenames
-6. **Duplicate Detection** - Semantic duplicate finding
-
----
-
-## Appendix
-
-### File Structure
-
-```
-FileOrganizerApp/
-├── Models/
-│   ├── Core/
-│   │   ├── FileMetadata.swift
-│   │   ├── ClassificationResult.swift
-│   │   └── KeywordEntry.swift
-│   ├── Services/
-│   │   ├── Classification/
-│   │   │   ├── FileClassificationManager.swift
-│   │   │   ├── FallbackClassifier.swift
-│   │   │   └── ClassificationPromptBuilder.swift
-│   │   ├── LLM/
-│   │   │   ├── LLMService.swift (protocol)
-│   │   │   ├── OllamaLLMService.swift
-│   │   │   ├── OpenAILLMService.swift
-│   │   │   ├── AnthropicLLMService.swift
-│   │   │   └── MockLLMService.swift
-│   │   ├── TelemetryService.swift
-│   │   ├── ABTestingService.swift
-│   │   ├── AIClassifierMover.swift
-│   │   └── FileMover.swift
-│   ├── Storage/
-│   │   └── KeywordStore.swift
-│   └── Constants/
-│       └── ClassificationConstants.swift
-├── Views/
-│   ├── AIClassificationView.swift
-│   ├── FolderSelectionView.swift
-│   ├── ContentView.swift
-│   └── (other view files)
-└── Docs/
-    ├── Architecture/
-    │   ├── DESIGN_DOCUMENT.md (this file)
-    │   ├── ARCHITECTURE_BLOCKS.md
-    │   └── ARCHITECTURE_MIGRATION_STATUS.md
-    ├── Testing/
-    ├── Tuning/
-    └── Guides/
+```bash
+swift test
 ```
 
-### Dependencies
-
-- SwiftUI (UI framework)
-- Foundation (File operations)
-- UniformTypeIdentifiers (File type detection)
-- URLSession (HTTP requests for LLM APIs)
+Tests use stub services and temporary folders. Some evaluation and tuning tests read (never change) `~/Downloads` and use Ollama when it is running. See [AutomatedTests-README.md](../Testing/AutomatedTests-README.md) and [EVALUATION.md](../Testing/EVALUATION.md).
 
 ---
 
-**Document Version:** 1.0  
-**Last Updated:** 2024-12-20  
-**Author:** File Organizer App Team
+## 12. Known gaps
 
+- API keys are not in the Keychain.
+- The text preview cannot be turned off, also for cloud services.
+- No cost estimate or rate limiting for cloud services.
+- The Ollama check waits up to 1.5 seconds on the main thread.
+- The iCloud File Browser lists nothing.
+- Folders with an unclear theme always need the user (phase 3).

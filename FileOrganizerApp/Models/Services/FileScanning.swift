@@ -11,9 +11,12 @@ enum FileScanning {
     /// Skipped: hidden items (including `.fileorganizer` logs), packages such as `.app`
     /// bundles, and any subfolder that is a code project (git repo, package.json,
     /// Package.swift, .xcodeproj …). Moving single files out of those breaks them.
-    static func organizableFiles(in root: URL) -> [URL] {
+    /// System folders are skipped too, unless `root` is one whose contents belong to the user.
+    /// Pass nil for `systemFolders` to only read files, as the duplicate finder does.
+    static func organizableFiles(in root: URL, systemFolders: SystemFolders? = .current) -> [URL] {
+        if systemFolders?.isOffLimits(root) == true { return [] }
         var out: [URL] = []
-        walk(root, isRoot: true) { out.append($0) }
+        walk(root, isRoot: true, systemFolders) { out.append($0) }
         return out
     }
 
@@ -28,8 +31,8 @@ enum FileScanning {
         }
     }
 
-    private static func walk(_ dir: URL, isRoot: Bool, _ visit: (URL) -> Void) {
-        if !isRoot && isProjectRoot(dir) { return }
+    private static func walk(_ dir: URL, isRoot: Bool, _ systemFolders: SystemFolders?, _ visit: (URL) -> Void) {
+        if !isRoot && (systemFolders?.isFixed(dir) == true || isProjectRoot(dir)) { return }
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isPackageKey]
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
@@ -40,7 +43,7 @@ enum FileScanning {
             if v?.isRegularFile == true {
                 visit(item)
             } else if v?.isDirectory == true {
-                walk(item, isRoot: false, visit)
+                walk(item, isRoot: false, systemFolders, visit)
             }
         }
     }
@@ -159,13 +162,14 @@ enum FileScanning {
     // MARK: - Tidying up
 
     /// Remove `folder` and its parents while they are empty (ignoring .DS_Store),
-    /// never going above or removing `root`.
-    static func removeEmptyFolders(from folder: URL, upTo root: URL) {
+    /// never going above or removing `root`, and never removing a system folder.
+    static func removeEmptyFolders(from folder: URL, upTo root: URL, systemFolders: SystemFolders = .current) {
         let fm = FileManager.default
         let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         var dir = folder.standardizedFileURL.resolvingSymlinksInPath()
         while dir.path.hasPrefix(rootPath + "/") {
-            guard let contents = try? fm.contentsOfDirectory(atPath: dir.path),
+            guard !systemFolders.isFixed(dir),
+                  let contents = try? fm.contentsOfDirectory(atPath: dir.path),
                   contents.allSatisfy({ $0 == ".DS_Store" }) else { return }
             guard (try? fm.removeItem(at: dir)) != nil else { return }
             dir = dir.deletingLastPathComponent()

@@ -1,23 +1,21 @@
 # File Organizer App
 
-A macOS app for organizing files with **keyword rules** or **AI-powered classification**. Built with SwiftUI and Swift Package Manager.
+A macOS app for organizing files with **AI-powered classification**. Built with SwiftUI and Swift Package Manager.
 
 ## Features
 
 | Feature | Description |
 |---------|-------------|
-| **Run Organizer** | Move files using user-defined keyword rules |
-| **AI Classification** | Classify and organize files with Ollama, OpenAI, or Anthropic |
-| **Manage Keywords** | Create and edit keyword → folder mappings |
+| **AI Classification** | Sort files and whole folders with Ollama, OpenAI, or Anthropic. Review first, undo after |
 | **Duplicate Checker** | Find duplicate files across folders |
-| **iCloud File Browser** | Browse and manage iCloud Drive files |
-| **Settings** | Configure API keys, profiles, and app preferences |
+| **iCloud File Browser** | Placeholder; lists nothing yet |
+| **Settings** | API keys, your profile, known people |
 
 ## Requirements
 
 - macOS 14+
 - Swift 5.9+
-- [Ollama](https://ollama.com/) (optional, for local AI classification)
+- [Ollama](https://ollama.com/) for local AI classification, or an OpenAI or Anthropic API key
 
 ## Quick start
 
@@ -60,9 +58,8 @@ Configure API keys via **Settings** in the app, or see [API_KEY_CONFIGURATION.md
 | **Ollama** | No (localhost) | None | Private, offline AI filing |
 | **OpenAI** | Yes | Required | High-quality cloud classification |
 | **Anthropic** | Yes | Required | Claude-based classification |
-| **Fallback** | No | None | Rule-based offline backup when LLM fails |
 
-The app extracts **file metadata and a short text preview** (when available), sends that to the selected classifier, and falls back to rule-based classification if the LLM is unavailable.
+The app sends **file metadata and a short text preview** (when available) to the chosen service. If no service is available, it says what to set up and stops.
 
 Evaluation and comparison tooling lives under `FileOrganizerApp/Models/Services/Evaluation/`.
 
@@ -78,10 +75,11 @@ FileOrganizerApp/
 │   └── Models/
 │       ├── Core/               # FileMetadata, ClassificationResult, …
 │       ├── Services/
-│       │   ├── Classification/ # Manager, fallback, prompts, filing
+│       │   ├── Classification/ # Manager, prompts, filing
 │       │   ├── Evaluation/     # Harness, compare, config
+│       │   ├── Folders/        # Whole folders, system folders
 │       │   └── LLM/            # Ollama, OpenAI, Anthropic
-│       ├── Storage/            # Keywords, profiles
+│       ├── Storage/            # Profiles, labels
 │       └── Constants/          # Taxonomy, regions
 ├── Tests/                      # XCTest suites
 ├── Docs/Guides/                # Cross-cutting developer guides
@@ -103,7 +101,7 @@ All project documentation is indexed here. Start with the section that matches y
 | [Offline Classification Guide](FileOrganizerApp/Docs/Guides/OFFLINE_CLASSIFICATION_GUIDE.md) | Install, run offline, troubleshoot |
 | [How Ollama Works](FileOrganizerApp/Docs/Guides/HOW_OLLAMA_WORKS.md) | Local LLM setup and behavior |
 | [API Key Configuration](API_KEY_CONFIGURATION.md) | OpenAI and Anthropic key setup |
-| [LLM Classification Requirements](FileOrganizerApp/Docs/Guides/LLM_CLASSIFICATION_REQUIREMENTS.md) | Requirements for LLM-based filing |
+| [LLM Classification Requirements](FileOrganizerApp/Docs/Guides/LLM_CLASSIFICATION_REQUIREMENTS.md) | What the app must do, and what is done |
 
 ### Architecture & design
 
@@ -113,7 +111,7 @@ All project documentation is indexed here. Start with the section that matches y
 | [Architecture Blocks](FileOrganizerApp/Docs/Architecture/ARCHITECTURE_BLOCKS.md) | Visual diagrams and component blocks |
 | [Classification Evaluation Design](FileOrganizerApp/Docs/Architecture/CLASSIFICATION_EVALUATION_DESIGN.md) | Evaluation harness design (phases 0–3) |
 | [Subject & Location Filing](FileOrganizerApp/Docs/Architecture/SUBJECT_AND_LOCATION_FILING_DESIGN.md) | Subject/location-based filing design |
-| [Subfolder Analysis](FileOrganizerApp/Docs/Architecture/SUBFOLDER_ANALYSIS.md) | Subfolder taxonomy analysis |
+| [Subfolder Analysis](FileOrganizerApp/Docs/Architecture/SUBFOLDER_ANALYSIS.md) | How files in subfolders are handled |
 | [Keeping Folders Together](FileOrganizerApp/Docs/Architecture/FOLDER_BUNDLE_DESIGN.md) | When folders move whole and when they are opened |
 
 ### Testing & evaluation
@@ -126,7 +124,7 @@ All project documentation is indexed here. Start with the section that matches y
 | [Manual Test Instructions](FileOrganizerApp/Docs/Testing/MANUAL_TEST_INSTRUCTIONS.md) | Step-by-step manual QA |
 | [AI Classification Tests](FileOrganizerApp/Docs/Testing/AIClassificationTests_README.md) | `AIClassificationTests` suite |
 | [Automated Tests](FileOrganizerApp/Docs/Testing/AutomatedTests-README.md) | Automated test overview |
-| [XCTest HTML Report Setup](FileOrganizerApp/Docs/Testing/XCTEST_HTML_REPORT_SETUP.md) | HTML test reporting |
+| [XCTest HTML Report Setup](FileOrganizerApp/Docs/Testing/XCTEST_HTML_REPORT_SETUP.md) | Single-page test report, as an alternative to Allure |
 
 **Common evaluation commands:**
 
@@ -157,16 +155,21 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 | Document | Description |
 |----------|-------------|
 | [Best Practices](Docs/Guides/BEST_PRACTICES.md) | Code quality, security, performance, testing |
-| [Classifier Improvements](FileOrganizerApp/Docs/Guides/CLASSIFIER_IMPROVEMENTS.md) | Improvement notes and ideas |
+| [Classifier Improvements](FileOrganizerApp/Docs/Guides/CLASSIFIER_IMPROVEMENTS.md) | What was improved and why, and ideas |
 | [Models README](FileOrganizerApp/Models/README.md) | Models directory layout |
+| [Diagrams](Docs/diagrams/file-organizer-diagrams.html) | Flows and decision trees, as a page |
 
 ---
 
 ## Key concepts
 
-**Privacy:** Classification uses filename, extension, folder context, and an optional short text preview — not full file uploads to cloud services (unless you choose a cloud LLM backend).
+**Privacy:** The AI gets the file name, type, folder name, neighbouring file names, up to 500 characters of text, and your profile and known people. Whole files and full paths are never sent. With Ollama this stays on your Mac; with OpenAI or Anthropic it goes to them.
 
-**Fallback chain:** `FileClassificationManager` tries the selected LLM first; on failure it uses `FallbackClassifier` (filename intent, content preview keywords, extension rules).
+**Folders:** A folder stays whole until its contents have different themes. System folders never move.
+
+**Nothing moves unseen:** every run is a dry run first, and a move can be undone.
+
+**When the AI fails:** the file is not guessed by rules. It is listed under Needs Review with the reason and stays where it is. `FallbackClassifier` (filename, preview and extension rules) is used only by the evaluation tools and tests.
 
 **Evaluation phases:**
 
@@ -181,9 +184,11 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 ## Implementation status
 
-**Done:** Core classification, Ollama/OpenAI/Anthropic integration, fallback classifier (with preview-based routing), keyword organizer, duplicate checker, evaluation harness, classifier comparison, telemetry, A/B testing framework.
+**Done:** AI classification, dry run with review, undo, whole folders, system folder protection, person and region filing, learning from corrections, duplicate checker, evaluation harness and comparison.
 
-**In progress / planned:** Labeled accuracy fixtures, tuning comparison matrix, learning from user corrections, image classification.
+**Not working:** iCloud File Browser (placeholder).
+
+**Planned:** AI theme test for folders, labeled accuracy, tuning sweeps, Keychain for API keys, image content.
 
 ---
 

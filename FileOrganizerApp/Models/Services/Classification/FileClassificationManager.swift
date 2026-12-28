@@ -21,6 +21,7 @@ class FileClassificationManager {
     
     var useExamples: Bool = true
     var enableTelemetry: Bool = true
+    /// Use rules when the LLM fails. The app turns this off; evaluation and tests use it.
     var useFallbackOnFailure: Bool = true
 
     // MARK: - Initialization
@@ -97,8 +98,6 @@ class FileClassificationManager {
             } else {
                 print("⚠️ LLM classification failed: \(error)")
             }
-            print("🔄 Falling back to rule-based classifier")
-            classificationMethod = .fallback
             
             if enableTelemetry {
                 telemetryService.recordClassification(
@@ -134,13 +133,13 @@ class FileClassificationManager {
             }
         }
         
-        // If all else fails, return a default classification
+        // No answer and no rules: a placeholder the user has to check
         guard let finalResult = result else {
             let defaultResult = ClassificationResult(
                 category: "Personal",
                 subfolder: "General",
-                confidence: 0.3,
-                reasoning: "Default fallback classification",
+                confidence: 0,   // held for review
+                reasoning: llmProblem ?? "The AI could not place this file",
                 method: .fallback
             )
             return defaultResult

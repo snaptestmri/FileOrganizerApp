@@ -11,7 +11,6 @@ struct DryRunRow: Identifiable {
         case opened = "Opened: different themes"
         case leftInPlace = "Left in place"
         case noChange = "No change: already in place"
-        case noRule = "No change: no matching rule"
 
         var movesFile: Bool { self == .move || self == .moveRenamed }
         /// Waiting for the user, so it stays put.

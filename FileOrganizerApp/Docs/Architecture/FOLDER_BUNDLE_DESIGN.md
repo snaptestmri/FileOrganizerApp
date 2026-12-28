@@ -1,16 +1,16 @@
 # Keeping folders together: design
 
-How the organizers decide whether to move a folder whole or open it and sort what is inside.
+How the AI organizer decides whether to move a folder whole or open it and sort what is inside.
 
-**Status:** Approved 2026-12-26. Phases 1 and 2 implemented; phases 3 and 4 are not.
+**Status:** Approved 2026-12-26. Phases 1 and 2 implemented; phase 3 is not. Phase 4 (keyword organizer) was dropped on 2026-12-27, when the keyword organizer and the rule-based service were removed from the app.
 
 ---
 
 ## 1. Problem
 
-`FileScanning.organizableFiles` lists every file in every subfolder, and each file is then filed on its own. `Japan Trip 2024/` with tickets, photos and a budget ends up in three places, and the folder name is lost.
+Before this design, the organizer listed every file in every subfolder and filed each one on its own. `Japan Trip 2024/` with tickets, photos and a budget ended up in three places, and the folder name was lost.
 
-Only code projects and packages (`.app` and similar) avoid this, because they are skipped.
+Only code projects and packages (`.app` and similar) avoided this, because they were skipped.
 
 ## 2. The rule
 
@@ -39,7 +39,7 @@ Only code projects and packages (`.app` and similar) avoid this, because they ar
 |---|---|
 | **Item** | A loose file, a subfolder, or a numbered set, directly inside a folder |
 | **Container** | A folder that is part of the filing structure. Always opened, never moved |
-| **Protected** | A code project or package, as detected today. Never opened or moved on its own |
+| **Protected** | A code project or package, as detected today, or a system folder (section 4.5). Never opened or moved on its own |
 | **Bundle** | A folder, or numbered set, that moves as one item |
 | **Split folder** | A folder whose items have different themes. Its items are handled separately |
 
@@ -48,10 +48,10 @@ Only code projects and packages (`.app` and similar) avoid this, because they ar
 Containers are recognized by position, ignoring letter case:
 
 - the folder being organized
-- `[prefix/]Category` and `[prefix/]Category/Subfolder`, where the pair is in the organizer's taxonomy
+- `[prefix/]Category` and `[prefix/]Category/Subfolder`, where the pair is in the app's taxonomy
 - the prefix folders themselves: `region`, `Others`, `Others/person`, `Others/person/region`. A top-level region or `Others` folder counts only if category folders are inside it, so the user's own `India` folder is treated like any other
 
-The AI organizer uses `ClassificationSchema.validPairs`. The keyword organizer uses the category and subfolder pairs in its rules.
+The pairs come from `ClassificationSchema.validPairs`.
 
 ### Filed bundles
 
@@ -107,6 +107,20 @@ Downloads/                          container
 If a folder contains a protected folder at any depth, it is not moved automatically, even with one theme. It is held for review, and the reason names the protected folder. If the user chooses **Keep together**, the whole folder moves, including the project.
 
 If the outer folder is split, the protected folder stays where it is.
+
+### 4.5 System folders
+
+Added 2026-12-27. System folders never move, and **Keep together** cannot override this. They are recognized by location, not name, so the user's own `Documents` folder inside `Downloads` is ordinary.
+
+| Folder | Moves? | Contents |
+|---|---|---|
+| `/System`, `/Library`, `/Applications`, `/usr`, `~/Library`, `~/Applications` and similar | Never | Never touched, even if the user chooses the folder |
+| `Desktop`, `Documents`, `Downloads`, `Movies`, `Music`, `Pictures`, `Public` in the home folder | Never | Organized only when the user chooses that folder itself |
+| iCloud Drive and other cloud drives, mounted disks, home folders | Never | Organized only when the user chooses that folder itself |
+| The Music and TV apps' library folders | Never | Left alone when `Music` or `Movies` is organized |
+| Any folder that contains one of these | Never | Its other contents only when the user chooses that folder itself |
+
+Tidying up never removes a system folder, even an empty one. The duplicate checker still scans them, because it moves nothing while scanning.
 
 Packages such as `.app` or `.pages` do not trigger this. They are safe to move inside a bundle.
 
@@ -222,8 +236,7 @@ These are kept apart from `LabelStore`, whose accuracy figure is about single fi
 
 A bundle lands at `[prefix/]Category/Subfolder/<folder name>/`.
 
-- **AI organizer:** `classifyFile` runs once, on metadata that describes the folder: its name, an empty extension, and a preview made of the theme and item names. The preview goes only where file previews go today.
-- **Keyword organizer:** see §10.
+- **Category and subfolder:** `classifyFile` runs once, on metadata that describes the folder: its name, an empty extension, and a preview made of the theme and item names. The preview goes only where file previews go today.
 - **Low confidence:** the existing `needsReview` rule applies. A bundle moves only if both the theme test and the destination are confident, or the user confirms it.
 - **Person and region:** taken from the folder name. If it gives none, use the person or region that at least 80% of the loose files resolve to. Names in the preview are not used, so one mention of a person cannot send a whole folder to `Others/`. A new name is held with the same question as for files: is this about that person?
 
@@ -247,20 +260,9 @@ A bundle is never moved into itself or one of its own subfolders. If that is whe
 - The summary counts folders and files separately: `3 folders (52 files) and 18 files would move`.
 - The CSV gains `Kind` (File, Folder or Set) and `File Count` columns at the end, so existing columns keep their positions.
 
-## 10. Keyword organizer
+## 10. Keyword organizer (dropped)
 
-It has no LLM, so it uses the rules only:
-
-| Situation | Result |
-|---|---|
-| One theme, or the user chose **Keep together** | Move whole. The destination comes from a rule matching the folder name, or else the single destination shared by every file that matches a rule |
-| One theme, but no single destination | Leave in place, shown as "no matching rule" |
-| Unsure | Held for review |
-| Different themes, or the user chose **Sort individually** | Match each file, as today |
-
-**This changes current behavior.** Files inside unsure subfolders used to move on a filename match. They will now wait for the user to choose.
-
-The keyword organizer currently keeps no move log, so its runs cannot be undone. It must use the same log and undo as the AI organizer **before** it can move whole folders.
+The draft also covered the keyword organizer. It was removed from the app on 2026-12-27, so this section no longer applies. The number is kept so that references to later sections stay valid.
 
 ## 11. Moving and undo
 
@@ -277,12 +279,12 @@ The keyword organizer currently keeps no move log, so its runs cannot be undone.
 | Component | Responsibility | Change |
 |---|---|---|
 | `FolderTree` | Read the disk once into a tree. Mark containers, protected and filed folders, and numbered sets | New |
-| `ThemeJudge` | Protocol: items in, theme result out. `RuleThemeJudge` and `LLMThemeJudge` | New |
+| `ThemeJudge` | Protocol: items in, theme result out. `RuleThemeJudge`; `LLMThemeJudge` comes with phase 3 | New |
 | `FolderPlanner` | Go up, then down (§4). Output bundles, loose files and split folders | New |
 | `FolderDecisionStore` | Save and look up the user's choices | New |
-| `MoveLog`, `MoveJournal` and undo | Move out of `AIClassifierMover.swift` so both organizers can use them | Extract |
 | `FileScanning` | Folder comparison and folder name clashes. `organizableFiles` stays for the duplicate finder | Extend |
-| `AIClassifierMover`, `FileMover` | Plan from `FolderPlanner` output instead of a flat file list | Change |
+| `SystemFolders` | Say which folders never move and which may not be touched | New |
+| `AIClassifierMover` | Plan from `FolderPlanner` output instead of a flat file list | Change |
 | `DryRunRow`, `DryRunListView` | Kind, file count, folder rows and the three choices | Change |
 
 `FolderPlanner` does not touch the disk or the network. It takes a tree and a judge, so tests can use a made-up tree and a stub judge.
@@ -321,7 +323,7 @@ The keyword organizer currently keeps no move log, so its runs cannot be undone.
 **Choices**
 - Each of the three choices changes the plan, and is still applied on the next run.
 
-`SubfolderHandlingTests` and other tests that expect files to be pulled out of subfolders must be updated to the new rule.
+`SubfolderHandlingTests` covers the new rule. System folders are covered by `SystemFoldersTests`.
 
 ### Measuring quality
 
@@ -332,12 +334,12 @@ Add labelled example folders to the evaluation harness, covering trips, legal ca
 
 ## 15. Delivery
 
-Phases 1 and 2 ship together: without the menu, an unsure folder has no way forward. Phases 3 and 4 can each ship separately.
+Phases 1 and 2 shipped together: without the menu, an unsure folder has no way forward. Phase 3 can ship separately.
 
-1. **AI organizer, rules only.** Tree, planner, rules, bundle moves, clashes, undo, and folder rows in the dry run. Unsure folders are held for review.
-2. **Three choices.** The menu, on-demand classification and remembered choices.
-3. **LLM theme test.** Settles most unsure folders. Add the evaluation set here.
-4. **Keyword organizer.** Shared move log and undo first, then folder handling.
+1. **Rules only.** (Done) Tree, planner, rules, bundle moves, clashes, undo, and folder rows in the dry run. Unsure folders are held for review.
+2. **Three choices.** (Done) The menu, on-demand classification and remembered choices.
+3. **LLM theme test.** (Not started) Settles most unsure folders. Add the evaluation set here.
+4. **Keyword organizer.** (Dropped)
 
 ## 16. Decisions
 
@@ -350,4 +352,7 @@ Phases 1 and 2 ship together: without the menu, an unsure folder has no way forw
 - Unsure folders stay where they are until the user confirms, rather than moving whole automatically.
 - Anything directly inside `Category/Subfolder/` counts as filed and is not reopened.
 - A folder containing a code project is never moved without confirmation.
-- The keyword organizer stops moving files out of unsure subfolders.
+
+**Added on 2026-12-27**
+- System folders never move (section 4.5).
+- The keyword organizer and the rule-based service are removed. A file the AI cannot place is held for review.

@@ -234,4 +234,21 @@ final class ReviewAndLearningTests: XCTestCase {
         try fm.removeItem(at: source)
         XCTAssertEqual(try AIClassifierMover.undo(logAt: url).restored, 1)
     }
+
+    func testWithoutRulesAFailedAnswerWaitsForReviewAndSaysWhy() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NoRules-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The rules would file this under Finance/Bills with high confidence.
+        try "x".write(to: folder.appendingPathComponent("invoice.pdf"), atomically: true, encoding: .utf8)
+        let manager = FileClassificationManager(llmService: FailingLLMService(errorMessage: "no connection"))
+        manager.enableTelemetry = false
+        manager.useFallbackOnFailure = false
+
+        let (plan, report) = try await AIClassifierMover(sourceFolder: folder, classificationManager: manager).planWithDryRun()
+
+        XCTAssertTrue(plan.isEmpty)
+        XCTAssertEqual(report.rows[0].action, .needsReview)
+        XCTAssertTrue(report.rows[0].reason?.contains("no connection") == true, report.rows[0].reason ?? "nil")
+    }
 }

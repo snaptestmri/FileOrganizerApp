@@ -22,7 +22,7 @@ enum DuplicateFinder {
         var seen = Set<String>()
         var files: [URL] = []
         for root in roots {
-            for url in FileScanning.organizableFiles(in: root) {
+            for url in FileScanning.organizableFiles(in: root, systemFolders: nil) {
                 let key = url.standardizedFileURL.resolvingSymlinksInPath().path
                 if seen.insert(key).inserted { files.append(url) }
             }

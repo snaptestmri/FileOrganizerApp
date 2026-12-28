@@ -99,20 +99,6 @@ final class OrganizerSafetyTests: XCTestCase {
         XCTAssertEqual(allFiles().filter { $0.hasPrefix("Media/Photos/") }.count, 2)
     }
 
-    func testKeywordOrganizerSkipsIdenticalAndAlreadyFiledFiles() throws {
-        try file("Finance/Taxes/w2_2023.pdf", "tax")
-        try file("old/w2_2023.pdf", "tax")
-        let kw = [KeywordEntry(keyword: "w2", subfolder: "Taxes", category: "Finance")]
-
-        let first = try FileMover(sourceFolder: root).runWithProgress(with: kw) { _, _, _ in }
-        let second = try FileMover(sourceFolder: root).runWithProgress(with: kw) { _, _, _ in }
-
-        XCTAssertEqual(first.duplicateFiles, 1)
-        XCTAssertEqual(first.movedFiles, 0)
-        XCTAssertEqual(second.movedFiles, 0, "a re-run must not move filed files onto themselves")
-        XCTAssertEqual(allFiles(), ["Finance/Taxes/w2_2023.pdf", "old/w2_2023.pdf"], "no timestamp-renamed copies")
-    }
-
     // MARK: (b) empty folders
 
     func testFoldersEmptiedByTheRunAreRemoved() async throws {
