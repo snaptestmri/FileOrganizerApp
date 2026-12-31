@@ -4,8 +4,8 @@ import XCTest
 
 /// Phase 0: shared evaluation harness (no Ollama required).
 ///
-/// Most tests classify files from `EVAL_FOLDER` (or `QUICK_TUNING_FOLDER`). When unset, `~/Downloads` is used.
-/// If that folder is missing or empty, the harness falls back to built-in sample fixtures.
+/// Most tests classify files from `EVAL_FOLDER` (or `QUICK_TUNING_FOLDER`). When unset, made-up sample files are used,
+/// never the user's own.
 final class EvaluationHarnessTests: XCTestCase {
 
     private var harness = ClassificationEvaluationHarness()
@@ -59,7 +59,7 @@ final class EvaluationHarnessTests: XCTestCase {
         XCTAssertFalse(manager.useExamples)
     }
 
-    func testForHarnessTestsDefaultsToDownloadsWhenEnvUnset() {
+    func testHarnessTestsUseSampleFilesWhenEnvUnset() throws {
         unsetenv("EVAL_FOLDER")
         unsetenv("QUICK_TUNING_FOLDER")
         defer {
@@ -68,10 +68,10 @@ final class EvaluationHarnessTests: XCTestCase {
         }
 
         let config = EvaluationConfig.forHarnessTests()
-        XCTAssertEqual(
-            config.folderPath,
-            (EvaluationConfig.defaultFolder as NSString).expandingTildeInPath
-        )
+        XCTAssertNil(config.folderPath)
+        let fileSet = try harness.discoverFiles(config: config)
+        cleanupDirectory = try XCTUnwrap(fileSet.cleanupDirectory)
+        XCTAssertTrue(fileSet.urls.allSatisfy { $0.path.hasPrefix(FileManager.default.temporaryDirectory.path) })
     }
 
     // MARK: - Discovery (isolated — does not use EVAL_FOLDER)
@@ -129,7 +129,7 @@ final class EvaluationHarnessTests: XCTestCase {
         XCTAssertNil(fileSet.cleanupDirectory)
     }
 
-    // MARK: - Evaluate (uses EVAL_FOLDER / ~/Downloads)
+    // MARK: - Evaluate (uses EVAL_FOLDER or sample files)
 
     func testEvaluateWithStubLLM() async throws {
         let config = EvaluationConfig.forHarnessTests { $0.runLabel = "stub-llm" }

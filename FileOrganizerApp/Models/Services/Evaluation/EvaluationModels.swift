@@ -198,18 +198,18 @@ struct EvaluationReport: Equatable, Codable {
         ]
         for row in rows {
             lines.append([
-                csvEscape(row.fileName),
-                csvEscape(row.filePath),
-                csvEscape(runLabel),
-                csvEscape(row.category),
-                csvEscape(row.subfolder),
+                CSV.escape(row.fileName),
+                CSV.escape(row.filePath),
+                CSV.escape(runLabel),
+                CSV.escape(row.category),
+                CSV.escape(row.subfolder),
                 String(format: "%.4f", row.confidence),
-                csvEscape(row.method.rawValue),
+                CSV.escape(row.method.rawValue),
                 String(format: "%.1f", row.durationMs),
-                csvEscape(row.reasoning ?? ""),
-                csvEscape(row.error ?? ""),
-                csvEscape(row.expected?.expectedCategory ?? ""),
-                csvEscape(row.expected?.expectedSubfolder ?? "")
+                CSV.escape(row.reasoning ?? ""),
+                CSV.escape(row.error ?? ""),
+                CSV.escape(row.expected?.expectedCategory ?? ""),
+                CSV.escape(row.expected?.expectedSubfolder ?? "")
             ].joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -256,12 +256,5 @@ struct EvaluationReport: Equatable, Codable {
             }
         }
         write(divider)
-    }
-
-    private func csvEscape(_ value: String) -> String {
-        if value.contains(",") || value.contains("\"") || value.contains("\n") {
-            return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
-        }
-        return value
     }
 }

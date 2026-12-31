@@ -2,17 +2,12 @@ import Foundation
 import XCTest
 @testable import FileOrganizerApp
 
-/// Quick tuning test — classifies real files via Ollama.
+/// Quick tuning test — classifies a few files via Ollama.
 ///
-/// Configure the folder (first match wins):
+/// Files used:
 ///   1. Environment: `QUICK_TUNING_FOLDER=/path/to/folder swift test --filter QuickTuningTestMinimal.testQuickTuningSimple`
-///   2. Edit `testFolder` below (supports `~`); subfolders are scanned recursively.
-///
-/// If the folder has no files, built-in sample files are created in a temp directory so the test still runs.
+///   2. Otherwise built-in sample files in a temporary folder. The user's own files are never read unasked.
 final class QuickTuningTestMinimal: XCTestCase {
-
-    /// Default folder when `QUICK_TUNING_FOLDER` is not set.
-    static let testFolder = "~/Downloads"
 
     static let maxFiles = 5
 
@@ -38,18 +33,17 @@ final class QuickTuningTestMinimal: XCTestCase {
             throw XCTSkip("Ollama is not available. Run: ollama serve && ollama pull \(OllamaLLMService.defaultModel)")
         }
 
-        let folderPath = resolvedTestFolderPath()
-        let folderURL = URL(fileURLWithPath: folderPath)
-
-        guard FileManager.default.fileExists(atPath: folderPath) else {
-            throw XCTSkip("Test folder does not exist: \(folderPath). Set QUICK_TUNING_FOLDER or edit testFolder.")
+        var files: [URL] = []
+        var sourceDescription = "sample files"
+        if let folderPath = chosenFolder() {
+            guard FileManager.default.fileExists(atPath: folderPath) else {
+                throw XCTSkip("QUICK_TUNING_FOLDER does not exist: \(folderPath)")
+            }
+            files = try collectFiles(from: URL(fileURLWithPath: folderPath), maxFiles: Self.maxFiles)
+            sourceDescription = folderPath
         }
 
-        var files = try collectFiles(from: folderURL, maxFiles: Self.maxFiles)
-        var sourceDescription = folderPath
-
         if files.isEmpty {
-            print("⚠️ No files in \(folderPath) (including subfolders). Using built-in sample files.")
             files = try createSampleFixtures(maxFiles: Self.maxFiles)
             sourceDescription = tempFixtureDirectory?.path ?? "temp fixtures"
         }
@@ -107,12 +101,12 @@ final class QuickTuningTestMinimal: XCTestCase {
 
     // MARK: - Configuration
 
-    private func resolvedTestFolderPath() -> String {
+    private func chosenFolder() -> String? {
         if let env = ProcessInfo.processInfo.environment["QUICK_TUNING_FOLDER"],
            !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return (env as NSString).expandingTildeInPath
         }
-        return (Self.testFolder as NSString).expandingTildeInPath
+        return nil
     }
 
     // MARK: - File discovery
@@ -146,7 +140,7 @@ final class QuickTuningTestMinimal: XCTestCase {
         return found
     }
 
-    /// Sample files for when Downloads (or your folder) is empty.
+    /// Sample files for when no folder is chosen, or it is empty.
     private func createSampleFixtures(maxFiles: Int) throws -> [URL] {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuickTuningFixtures")
@@ -158,7 +152,7 @@ final class QuickTuningTestMinimal: XCTestCase {
             ("visa_application.pdf", "Consulate appointment confirmation for B-1 visa."),
             ("invoice_acme_2024.pdf", "Invoice #4421 — Amount due $1,250.00"),
             ("IMG_vacation.jpg", "Family vacation photo export"),
-            ("resume_mrinal.docx", "Curriculum vitae — work history and skills"),
+            ("resume_jane.docx", "Curriculum vitae — work history and skills"),
             ("Taxes2025.pdf", "Form 1099-INT interest income statement")
         ]
 

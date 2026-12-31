@@ -189,7 +189,9 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 **Not working:** iCloud File Browser (placeholder).
 
-**Planned:** AI theme test for folders, tuning sweeps, Keychain for API keys, image content.
+**Planned:** AI theme test for folders, tuning sweeps, image content.
+
+Open gaps and fixes are in the [backlog](Docs/BACKLOG.md).
 
 ---
 

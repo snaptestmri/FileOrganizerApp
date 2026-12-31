@@ -54,6 +54,7 @@ final class ProfileStore: ObservableObject {
             return current
         } catch {
             print("⚠️ Could not move \(name) to Application Support: \(error.localizedDescription)")
+            ErrorLog.shared.record("Moving the profile to Application Support", error)
             return old
         }
     }
@@ -79,6 +80,7 @@ final class ProfileStore: ObservableObject {
             return try JSONDecoder().decode(type, from: Data(contentsOf: url))
         } catch {
             damaged.insert(url)
+            ErrorLog.shared.record("Reading the profile", error)
             return nil
         }
     }
@@ -95,6 +97,7 @@ final class ProfileStore: ObservableObject {
             return true
         } catch {
             problem = "Your profile could not be saved: \(error.localizedDescription)"
+            ErrorLog.shared.record("Saving the profile", error)
             return false
         }
     }

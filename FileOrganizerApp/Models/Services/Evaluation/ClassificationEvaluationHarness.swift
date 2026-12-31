@@ -442,7 +442,7 @@ final class ClassificationEvaluationHarness {
             ("visa_application.pdf", "Consulate appointment confirmation for B-1 visa."),
             ("invoice_acme_2024.pdf", "Invoice #4421 — Amount due $1,250.00"),
             ("IMG_vacation.jpg", "Family vacation photo export"),
-            ("resume_mrinal.docx", "Curriculum vitae — work history and skills"),
+            ("resume_jane.docx", "Curriculum vitae — work history and skills"),
             ("Taxes2025.pdf", "Form 1099-INT interest income statement"),
             ("main.swift", "import Foundation\n\nprint(\"hello\")")
         ]

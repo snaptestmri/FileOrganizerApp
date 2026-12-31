@@ -18,33 +18,9 @@ The app needs one of these. There is no rule-based mode: without an available se
 
 Open **Settings**, paste the key, test it, and save it. You can also remove it there.
 
-### In Terminal
+Keys are kept in the macOS Keychain. A key saved by an older version is moved there the first time you open the app, and the old copy is deleted.
 
-The commands below are for the app bundle (`FileOrganizerApp.app`). When you start the app with `swift run`, macOS keeps its settings under another name: use `FileOrganizerApp` instead of `com.fileorganizer.app`.
-
-#### OpenAI API Key
-```bash
-# Set OpenAI API key
-defaults write com.fileorganizer.app openai_api_key "sk-your-openai-api-key-here"
-
-# Verify it's set
-defaults read com.fileorganizer.app openai_api_key
-
-# Remove API key
-defaults delete com.fileorganizer.app openai_api_key
-```
-
-#### Anthropic API Key
-```bash
-# Set Anthropic API key
-defaults write com.fileorganizer.app anthropic_api_key "sk-ant-your-anthropic-api-key-here"
-
-# Verify it's set
-defaults read com.fileorganizer.app anthropic_api_key
-
-# Remove API key
-defaults delete com.fileorganizer.app anthropic_api_key
-```
+macOS may ask whether File Organizer may use the key, for example after an update. Choose **Always Allow**.
 
 ### Environment variable (evaluation tests only)
 
@@ -173,24 +149,6 @@ let llmService = OllamaLLMService(
 
 ### Check if API Keys are Configured
 
-#### In Terminal:
-```bash
-# Check OpenAI key
-defaults read com.fileorganizer.app openai_api_key
-
-# Check Anthropic key
-defaults read com.fileorganizer.app anthropic_api_key
-```
-
-#### In Swift:
-```swift
-let hasOpenAI = !(UserDefaults.standard.string(forKey: "openai_api_key") ?? "").isEmpty
-let hasAnthropic = !(UserDefaults.standard.string(forKey: "anthropic_api_key") ?? "").isEmpty
-
-print("OpenAI configured: \(hasOpenAI)")
-print("Anthropic configured: \(hasAnthropic)")
-```
-
 #### In App:
 - The service selection UI will show which services are available
 - Services with configured API keys will be enabled
@@ -200,63 +158,10 @@ print("Anthropic configured: \(hasAnthropic)")
 
 ## 🔒 Security Best Practices
 
-### Current Implementation (UserDefaults)
-- ⚠️ **Warning**: API keys are stored in UserDefaults (plain text)
-- ✅ **Better**: Should use Keychain for secure storage (see below)
-
-### Recommended: Use Keychain
-
-The app should migrate to Keychain storage. Example implementation:
-
-```swift
-import Security
-
-class KeychainManager {
-    static let shared = KeychainManager()
-    
-    private let service = "com.fileorganizer.app"
-    
-    func store(apiKey: String, for serviceName: String) throws {
-        let data = apiKey.data(using: .utf8)!
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "\(service).\(serviceName)",
-            kSecAttrAccount as String: "apiKey",
-            kSecValueData as String: data
-        ]
-        
-        SecItemDelete(query as CFDictionary)
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw NSError(domain: "KeychainError", code: Int(status))
-        }
-    }
-    
-    func retrieve(for serviceName: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "\(service).\(serviceName)",
-            kSecAttrAccount as String: "apiKey",
-            kSecReturnData as String: true
-        ]
-        
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let apiKey = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        
-        return apiKey
-    }
-}
-
-// Usage:
-try KeychainManager.shared.store(apiKey: "sk-...", for: "openai")
-let key = KeychainManager.shared.retrieve(for: "openai")
-```
+- Keys are stored in the Keychain under `com.fileorganizer.app`, for this Mac only. They are not synced to iCloud.
+- Keys are never written to the error log.
+- Tests never use the keys saved in the app.
+- Before anything goes to OpenAI or Anthropic, the app shows how many items it would send and about what that costs.
 
 ---
 
@@ -274,10 +179,7 @@ let key = KeychainManager.shared.retrieve(for: "openai")
 
 ### API Key Not Working
 
-1. **Verify key is set:**
-   ```bash
-   defaults read com.fileorganizer.app openai_api_key
-   ```
+1. **Check that a key is saved:** open **Settings**. The service shows **Configured**, and **Test** tries the saved key.
 
 2. **Check key format:**
    - OpenAI: Should start with `sk-`

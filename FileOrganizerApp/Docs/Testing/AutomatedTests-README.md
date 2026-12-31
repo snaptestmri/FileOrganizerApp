@@ -4,7 +4,7 @@
 swift test
 ```
 
-Tests use stub services and temporary folders. No test moves files outside them. The evaluation and tuning tests also **read** files from `~/Downloads`, or from `EVAL_FOLDER` / `QUICK_TUNING_FOLDER` if set, and send their text to Ollama when it is running.
+Tests use stub services and temporary folders. No test moves files outside them. The evaluation and tuning tests use made-up sample files, and Ollama when it is running. They read your own files only if you name a folder in `EVAL_FOLDER` or `QUICK_TUNING_FOLDER`.
 
 ## Suites
 
@@ -24,6 +24,11 @@ Tests use stub services and temporary folders. No test moves files outside them.
 | `UndoSafetyTests` | Move logs that point outside the organized folder |
 | `ServiceFailureTests` | Stopping when the AI does not answer, asking again, retries |
 | `ReadingLimitsTests` | Time, memory and disk used to read files; text encodings |
+| `APIKeyStoreTests` | Keys in the Keychain, and moving old ones there |
+| `CloudConfirmationTests` | Nothing is sent to a cloud service before the user agrees |
+| `UntrustedTextTests` | Files that try to give the AI orders |
+| `ErrorLogTests` | The error log, and what it leaves out |
+| `CSVTests` | Exports that a spreadsheet cannot run |
 | `ProfileStoreTests` | Where the profile is kept, moving old files there, damaged files |
 | `MoveReviewAndUndoTests` | Nothing moves before confirming; the log; undo; interrupted runs |
 | `DryRunTests` | Rows, counts and CSV |

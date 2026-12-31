@@ -107,15 +107,15 @@ struct ClassifierComparisonReport: Equatable, Codable {
 
         var lines = [headers.joined(separator: ",")]
         for row in rows {
-            var fields = [csvEscape(row.fileName), csvEscape(row.filePath)]
+            var fields = [CSV.escape(row.fileName), CSV.escape(row.filePath)]
             for backend in sortedBackends {
                 if let result = row.result(for: backend) {
-                    fields.append(csvEscape(result.category))
-                    fields.append(csvEscape(result.subfolder))
+                    fields.append(CSV.escape(result.category))
+                    fields.append(CSV.escape(result.subfolder))
                     fields.append(String(format: "%.4f", result.confidence))
-                    fields.append(csvEscape(result.method.rawValue))
+                    fields.append(CSV.escape(result.method.rawValue))
                     fields.append(String(format: "%.1f", result.durationMs))
-                    fields.append(csvEscape(result.error ?? ""))
+                    fields.append(CSV.escape(result.error ?? ""))
                 } else {
                     fields.append(contentsOf: Array(repeating: "", count: 6))
                 }
@@ -165,28 +165,14 @@ struct ClassifierComparisonReport: Equatable, Codable {
         }
         write(divider)
     }
-
-    private func csvEscape(_ value: String) -> String {
-        if value.contains(",") || value.contains("\"") || value.contains("\n") {
-            return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
-        }
-        return value
-    }
 }
 
 // MARK: - API key resolution (tests + CLI)
 
 extension EvaluationConfig {
-    /// OpenAI key from `OPENAI_API_KEY` or app UserDefaults (`openai_api_key`).
+    /// OpenAI key from `OPENAI_API_KEY`. The key saved in the app is never used, so no test spends the user's money unasked.
     static func resolvedOpenAIAPIKey() -> String? {
-        if let env = ProcessInfo.processInfo.environment["OPENAI_API_KEY"],
-           !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return env
-        }
-        if let key = UserDefaults.standard.string(forKey: "openai_api_key"),
-           !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return key
-        }
-        return nil
+        let key = ProcessInfo.processInfo.environment["OPENAI_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key?.isEmpty == false ? key : nil
     }
 }

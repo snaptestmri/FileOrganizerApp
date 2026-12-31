@@ -41,7 +41,7 @@ The app supports several AI services, but there was no **repeatable, comparable*
 | Single entry point for eval runs | `ClassificationEvaluationHarness` |
 | Reproducible config | `EvaluationConfig` + env vars |
 | CI without Ollama/OpenAI | Fallback always available; others auto-skipped |
-| Real-folder evaluation | `EVAL_FOLDER` / `forHarnessTests()` → `~/Downloads` default |
+| Real-folder evaluation | `EVAL_FOLDER` / `forHarnessTests()`; sample files when unset |
 | Side-by-side comparison | `compareClassifiers()` + `ClassifierComparisonReport` |
 | Export for analysis | CSV / JSON / console report |
 
@@ -129,10 +129,10 @@ Holds folder path, `maxFiles`, Ollama model/temperature, `useExamples`, `promptV
 | API | Purpose |
 |-----|---------|
 | `fromEnvironment()` | Parse `EVAL_*` / `QUICK_TUNING_FOLDER` |
-| `forHarnessTests()` | `fromEnvironment()` + default `~/Downloads` if no folder set |
+| `forHarnessTests()` | `fromEnvironment()`; sample files if no folder is set |
 | `makeClassificationManager(llmService:)` | Wire prompt settings + manager |
 | `makeOllamaService()` | Ollama instance from config |
-| `resolvedOpenAIAPIKey()` | `OPENAI_API_KEY` or UserDefaults `openai_api_key` |
+| `resolvedOpenAIAPIKey()` | `OPENAI_API_KEY` only |
 
 ### `ClassificationEvaluationHarness`
 
@@ -260,7 +260,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 | `EVAL_MODEL` / `EVAL_TEMPERATURE` | Ollama comparison runs |
 | `OPENAI_API_KEY` | Enables OpenAI backend when `includeOpenAI: true` |
 
-`forHarnessTests()` ensures tests default to `~/Downloads` when env is unset, so `swift test` exercises real files when available.
+`forHarnessTests()` uses made-up sample files when the environment names no folder, so `swift test` never reads the user's own files.
 
 ---
 
@@ -366,14 +366,6 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 | Fits `swift test --filter` CI jobs | Long Ollama runs can slow local test iterations |
 | CSV export string ready for spreadsheet / Phase 3 | No persisted `comparison.csv` path unless test writes it |
 
-### Default `~/Downloads` in `forHarnessTests()`
-
-| Pros | Cons |
-|------|------|
-| One command exercises real files | Non-deterministic across machines; privacy if Downloads sensitive |
-| Empty Downloads → fixtures still work | CI machines may lack representative files |
-| Matches user mental model (“test my Downloads”) | Harder to assert exact categories in tests |
-
 ---
 
 ## Risks and limitations
@@ -382,7 +374,7 @@ See [EVALUATION.md](../Testing/EVALUATION.md) for commands.
 2. **Fake/sample PDFs** — Text files named `.pdf` cause CoreGraphics noise; prefer real PDFs or disable preview in eval config.
 3. **Confidence ≠ accuracy** — Reports show model confidence. Only `EvaluationReport.accuracy`, on labelled files, says how often answers are right.
 4. **OpenAI cost** — Comparison with `includeOpenAI: true` calls the API per file per run.
-5. **UserDefaults in tests** — OpenAI key from app settings may not exist in headless CI.
+5. **OpenAI key** — Tests use only `OPENAI_API_KEY`, never the key saved in the app.
 6. **No persisted artifacts** — Tests print reports; saving CSV to disk is caller’s responsibility.
 7. **Life-domain normalization** — All LLM backends go through `ClassificationConstants.normalizeLLMClassification`; comparisons reflect post-normalization paths.
 

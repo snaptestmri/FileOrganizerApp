@@ -166,7 +166,7 @@ flowchart TB
     PS["ProfileStore<br/>Application Support"]
     LS["LabelStore<br/>your corrections"]
     FDS["FolderDecisionStore<br/>your folder choices"]
-    KEYS["API keys<br/>UserDefaults"]
+    KEYS["API keys<br/>Keychain"]
   end
   FSDISK[("Chosen folder<br/>on disk")]
   MLOG[(".fileorganizer/<br/>move logs")]
@@ -775,7 +775,7 @@ flowchart TD
       <div class="tablewrap"><table>
         <thead><tr><th>Severity</th><th>Where</th><th>What happens</th></tr></thead>
         <tbody>
-          <tr><td><span class="sev med">med</span></td><td class="num">SettingsView · API keys</td><td>Keys are saved as plain text in <code>UserDefaults</code>, not in the Keychain.</td></tr>
+          <tr><td><span class="sev low">fixed</span></td><td class="num">SettingsView · API keys</td><td><s>Keys were saved as plain text in <code>UserDefaults</code>.</s> They are in the Keychain.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">AIClassifierMover · filed files</td><td><s>Loose files already in Category/Subfolder were sent to the AI on every run and could be moved.</s> They stay, unless you ask for a recheck.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">Prompt privacy</td><td><s>Full download addresses, authors and all known people went with every file.</s> Only the site, and only people the file mentions.</td></tr>
           <tr><td><span class="sev low">fixed</span></td><td class="num">LabelStore</td><td><s>Kept up to 500 characters of each checked file as plain text.</s> Now a salted fingerprint, and Settings can clear the answers.</td></tr>

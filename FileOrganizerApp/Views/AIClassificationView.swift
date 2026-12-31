@@ -45,6 +45,11 @@ struct AIClassificationView: View {
     @State private var ollamaStatus: OllamaStatus?
     @State private var userChoseService = false
     @State private var isCheckingService = false
+    /// Why the selected service's key could not be read. Nil when there is no such problem.
+    @State private var keyProblem: String?
+    /// What waits for the user's yes before it goes to a cloud service.
+    @State private var pendingSend: CloudSend?
+    @State private var sendAnswer: CheckedContinuation<Bool, Never>?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -101,7 +106,7 @@ struct AIClassificationView: View {
                         
                         ServiceOption(
                             title: "Anthropic (Claude)",
-                            description: "Requires internet and API key. Claude 3 models.",
+                            description: "Requires internet and API key. Uses \(AnthropicLLMService.defaultModel).",
                             isSelected: selectedServiceType == .anthropic,
                             isAvailable: checkAnthropicAvailable()
                         ) {
@@ -377,6 +382,12 @@ struct AIClassificationView: View {
         } message: {
             Text(errorMessage)
         }
+        .alert(pendingSend?.title ?? "", isPresented: Binding(get: { pendingSend != nil }, set: { _ in }), presenting: pendingSend) { _ in
+            Button("Send") { answerSend(true) }
+            Button("Cancel", role: .cancel) { answerSend(false) }
+        } message: { send in
+            Text(send.message)
+        }
         .alert("CSV Exported", isPresented: $showExportSuccess) {
             Button("OK") { }
             if let csvPath = csvExportPath {
@@ -404,6 +415,7 @@ struct AIClassificationView: View {
         .onDisappear {
             // Closing stops the requests, which may cost money. A move under way is finished, so its log is complete.
             if !isApplying { runTask?.cancel() }
+            answerSend(false)
         }
         .interactiveDismissDisabled(isApplying)
     }
@@ -489,12 +501,12 @@ struct AIClassificationView: View {
 
     private func checkOpenAIAvailable() -> Bool {
         // Check if OpenAI API key is configured
-        return UserDefaults.standard.string(forKey: "openai_api_key")?.isEmpty == false
+        return APIKeyStore.shared.has(.openAI)
     }
     
     private func checkAnthropicAvailable() -> Bool {
         // Check if Anthropic API key is configured
-        return UserDefaults.standard.string(forKey: "anthropic_api_key")?.isEmpty == false
+        return APIKeyStore.shared.has(.anthropic)
     }
     
     // MARK: - CSV Export
@@ -505,34 +517,22 @@ struct AIClassificationView: View {
             return
         }
         
-        // Generate CSV content
         var csvContent = "File Name,Category,Subfolder,Folder Path,Ownership,Subject,Region Segment,Confidence,Method,Reasoning\n"
-        
         for (metadata, result, destination) in classifications {
-            let fileName = metadata.fileName
-            let category = result.category
-            let subfolder = result.subfolder
-            let folderPath = destination.relativePath(profile: profileStore.profile)
-            let ownership = destination.subject.ownership.rawValue
-            let subject = destination.subject.primarySubjectName ?? ""
-            let region = destination.location.pathRegionSegment ?? ""
-            let confidence = String(format: "%.2f", result.confidence)
-            let method = result.method.rawValue
-            let reasoning = result.reasoning?.replacingOccurrences(of: "\"", with: "\"\"") ?? "" // Escape quotes in CSV
-            
-            // Escape commas and quotes in file name
-            let escapedFileName = fileName.contains(",") || fileName.contains("\"") 
-                ? "\"\(fileName.replacingOccurrences(of: "\"", with: "\"\""))\""
-                : fileName
-            
-            let escapedReasoning = reasoning.isEmpty ? "" : (reasoning.contains(",") || reasoning.contains("\"") 
-                ? "\"\(reasoning)\""
-                : reasoning)
-            
-            let escapedSubject = csvEscape(subject)
-            csvContent += "\(escapedFileName),\(category),\(subfolder),\(csvEscape(folderPath)),\(ownership),\(escapedSubject),\(csvEscape(region)),\(confidence),\(method),\(escapedReasoning)\n"
+            csvContent += CSV.line([
+                metadata.fileName,
+                result.category,
+                result.subfolder,
+                destination.relativePath(profile: profileStore.profile),
+                destination.subject.ownership.rawValue,
+                destination.subject.primarySubjectName ?? "",
+                destination.location.pathRegionSegment ?? "",
+                String(format: "%.2f", result.confidence),
+                result.method.rawValue,
+                result.reasoning ?? ""
+            ])
         }
-        
+
         // Generate filename with timestamp
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
@@ -556,24 +556,17 @@ struct AIClassificationView: View {
     
     private func updateClassificationManager() {
         let llmService: LLMService
-        
+        keyProblem = nil
+
         switch selectedServiceType {
         case .ollama:
             llmService = OllamaLLMService()
         case .openai:
-            if let apiKey = UserDefaults.standard.string(forKey: "openai_api_key"), !apiKey.isEmpty {
-                llmService = OpenAILLMService(apiKey: apiKey)
-            } else {
-                llmService = FailingLLMService(errorMessage: "OpenAI API key not configured")
-            }
+            llmService = cloudService(.openAI) { OpenAILLMService(apiKey: $0) }
         case .anthropic:
-            if let apiKey = UserDefaults.standard.string(forKey: "anthropic_api_key"), !apiKey.isEmpty {
-                llmService = AnthropicLLMService(apiKey: apiKey)
-            } else {
-                llmService = FailingLLMService(errorMessage: "Anthropic API key not configured")
-            }
+            llmService = cloudService(.anthropic) { AnthropicLLMService(apiKey: $0) }
         }
-        
+
         let promptBuilder = ClassificationPromptBuilder()
         promptBuilder.userProfile = profileStore.profile
         promptBuilder.knownPeople = profileStore.knownPeople
@@ -590,6 +583,43 @@ struct AIClassificationView: View {
         classificationManager?.useFallbackOnFailure = false
     }
     
+    private func cloudService(_ key: APIKey, make: (String) -> LLMService) -> LLMService {
+        do {
+            if let value = try APIKeyStore.shared.read(key) { return make(value) }
+            return FailingLLMService(errorMessage: "API key not configured")
+        } catch {
+            ErrorLog.shared.record("Reading a key", error)
+            let problem = "Your API key could not be read from the Keychain: \(error.localizedDescription)"
+            keyProblem = problem
+            return FailingLLMService(errorMessage: problem)
+        }
+    }
+
+    /// Name and price of the selected service. Nil when nothing leaves this Mac.
+    private var cloudService: (name: String, price: TokenPrice)? {
+        switch selectedServiceType {
+        case .ollama: return nil
+        case .openai: return ("OpenAI", OpenAILLMService.price)
+        case .anthropic: return ("Anthropic", AnthropicLLMService.price)
+        }
+    }
+
+    /// Show what would be sent, and wait for the user's answer.
+    @MainActor
+    private func askToSend(_ send: CloudSend) async -> Bool {
+        guard !Task.isCancelled else { return false }   // the window was closed
+        return await withCheckedContinuation { continuation in
+            sendAnswer = continuation
+            pendingSend = send
+        }
+    }
+
+    private func answerSend(_ allowed: Bool) {
+        pendingSend = nil
+        sendAnswer?.resume(returning: allowed)
+        sendAnswer = nil
+    }
+
     private func checkServiceAndStart() {
         isCheckingService = true
         runTask = Task {
@@ -606,7 +636,7 @@ struct AIClassificationView: View {
             showError(message: "Please select a classification service")
             return
         }
-        if let problem = serviceProblem() {
+        if let problem = serviceProblem() ?? keyProblem {
             showError(message: problem)
             return
         }
@@ -651,6 +681,12 @@ struct AIClassificationView: View {
             folderDecisions: .shared
         )
         mover.rechecksFiledFiles = rechecksFiledFiles
+        if let cloudService {
+            mover.confirmSending = { [manager] items in
+                await askToSend(CloudSend(service: cloudService.name, itemCount: items.count,
+                                          characters: manager.promptCharacters(for: items), price: cloudService.price))
+            }
+        }
         activeMover = mover
 
         runTask = Task {
@@ -697,6 +733,7 @@ struct AIClassificationView: View {
                 await MainActor.run {
                     self.isRunning = false
                     self.canDismiss = true
+                    ErrorLog.shared.record("Running the classification", error)
                     self.addActivity("Error: \(error.localizedDescription)", type: .error)
                     self.showError(message: error.localizedDescription)
                 }
@@ -753,6 +790,7 @@ struct AIClassificationView: View {
                     self.isRunning = false
                     self.canDismiss = true
                     self.isApplying = false
+                    ErrorLog.shared.record("Running the classification", error)
                     self.addActivity("Error: \(error.localizedDescription)", type: .error)
                     self.showError(message: error.localizedDescription)
                 }
@@ -953,12 +991,4 @@ struct AIClassificationView: View {
         errorMessage = message
         showError = true
     }
-
-    private func csvEscape(_ value: String) -> String {
-        if value.contains(",") || value.contains("\"") {
-            return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
-        }
-        return value
-    }
 }
-

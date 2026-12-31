@@ -82,9 +82,12 @@ Theme rules (R5) decide only whether a folder has one theme. They do not choose 
 | P3 | With Ollama nothing leaves the Mac. | ✅ |
 | P4 | Saved corrections are not sent to cloud services. | ✅ |
 | P5 | The user can turn the text preview off. | ⬜ **Gap:** the preview is always included, also for OpenAI and Anthropic |
-| P6 | API keys are stored in the Keychain. | ⬜ **Gap:** they are in the app's preferences as plain text |
+| P6 | API keys are stored in the Keychain. | ✅ |
 | P7 | Saved corrections do not hold file text, and the user can clear them. | ✅ |
 | P8 | Files that are already filed are not sent to the AI again, unless the user asks. | ✅ |
+| P9 | Nothing goes to a cloud service before the user has seen how many items and the estimated cost, and agreed. | ✅ |
+| P10 | Text in a file is never treated as instructions. A file that seems to give the AI orders waits for review. | ✅ |
+| P11 | The error log holds no file names, contents or keys. | ✅ |
 
 The user's name, aliases and home region are also part of the prompt. A known person is included only when the file's name or text mentions them.
 
@@ -96,7 +99,7 @@ The user's name, aliases and home region are also part of the prompt. A known pe
 |---|---|---|
 | F1 | Files are classified in batches of 10; Stop, or closing the window, cancels the requests under way and leaves no dry run. A move that has started is finished. | ✅ |
 | F2 | Ollama timeouts are retried (up to 2 retries). | ✅ |
-| F3 | Cost estimate, usage tracking and spending limits for paid services. | ⬜ |
+| F3 | Cost estimate, usage tracking and spending limits for paid services. | 🟡 Estimate only |
 | F4 | Rate limiting and retries for cloud services. | ⬜ |
 | F5 | Reuse earlier answers. | 🟡 Only for files the user labeled |
 

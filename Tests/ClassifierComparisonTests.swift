@@ -82,7 +82,7 @@ final class ClassifierComparisonTests: XCTestCase {
 
     func testCompareAllWithOpenAIWhenKeyConfigured() async throws {
         guard EvaluationConfig.resolvedOpenAIAPIKey() != nil else {
-            throw XCTSkip("OPENAI_API_KEY or openai_api_key not configured")
+            throw XCTSkip("OPENAI_API_KEY is not set")
         }
 
         let dir = try makeFixtureFolder(files: [("notes.txt", "Meeting notes from standup")])
