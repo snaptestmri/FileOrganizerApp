@@ -20,7 +20,7 @@ These decide what may move. They take priority over everything below.
 | R6 | Numbered and yearly sibling folders (`Taxes 2023`, `Taxes 2024`) stay together as a set. | ✅ |
 | R7 | Folders are never merged into each other. | ✅ |
 | R8 | Nothing moves before the user has seen a dry run and pressed Move. | ✅ |
-| R9 | Every move is logged before it happens and can be undone, even after a crash, after closing the window, or after renaming the organized folder. Undo never overwrites. | ✅ |
+| R9 | Every move is logged before it happens and can be undone, even after a crash, after closing the window, or after renaming the organized folder. Undo never overwrites and never reaches outside the organized folder. | ✅ |
 | R10 | Code projects, `.app` bundles and hidden items are left alone. | ✅ |
 
 Details: [Keeping Folders Together](../Architecture/FOLDER_BUNDLE_DESIGN.md) for R1–R7.
@@ -130,7 +130,7 @@ The user's name, aliases and home region are also part of the prompt. A known pe
 2. Choose a service and press **Dry Run**.
 3. Check the list. Correct, confirm, or decide what happens to a folder.
 4. Press **Move**.
-5. If something is wrong, press **Undo These Moves**. Later, open the same folder again and press **Undo Last Run**.
+5. If something is wrong, press **Undo These Moves**. Later, open the same folder again and choose a run under **Runs You Can Undo**.
 
 ---
 

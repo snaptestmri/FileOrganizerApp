@@ -11,6 +11,14 @@ struct ClassificationResult: Codable, CustomStringConvertible {
     let confidence: Double  // 0.0 to 1.0
     let reasoning: String?  // Optional explanation
     var method: ClassificationMethod  // Classification method used
+    /// Set when no service answered for this file, so it can be asked about again. Never saved.
+    var serviceFailure: ServiceFailure? = nil
+
+    struct ServiceFailure: Equatable {
+        let message: String
+        /// True when every other file would fail the same way, such as a refused key.
+        let endsRun: Bool
+    }
     
     enum CodingKeys: String, CodingKey {
         case category, subfolder, confidence, reasoning, method

@@ -168,6 +168,13 @@ struct SettingsView: View {
                 .frame(minHeight: 80, maxHeight: 160)
             }
 
+            if let problem = profileStore.problem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .textSelection(.enabled)
+            }
+
             HStack {
                 Button("Save Profile") {
                     saveProfileFields()
@@ -222,7 +229,7 @@ struct SettingsView: View {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         }
-        profileStore.save()
+        guard profileStore.save() else { return }   // the reason is shown above the button
         profileSavedMessage = "Saved"
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             profileSavedMessage = nil

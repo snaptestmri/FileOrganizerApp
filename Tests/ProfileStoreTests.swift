@@ -51,4 +51,50 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(store().profile.fullName, "New")
         XCTAssertTrue(fm.fileExists(atPath: documents.appendingPathComponent("file_organizer_profile.json").path))
     }
+
+    // MARK: - Damaged files
+
+    private let people = "file_organizer_known_people.json"
+    private func damage(_ name: String) throws {
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        try "[{\"displayName\":\"Ann\", BROKEN".write(to: support.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func testDamagedFileIsKeptWhenSaving() throws {
+        try damage(people)
+        let store = store()
+        XCTAssertNotNil(store.problem)
+        XCTAssertEqual(try String(contentsOf: support.appendingPathComponent(people), encoding: .utf8).contains("BROKEN"), true, "loading changes nothing")
+        store.addKnownPerson(displayName: "Sam Sample", matchTokens: "sam")
+        let kept = try XCTUnwrap(fm.contentsOfDirectory(atPath: support.path).first { $0.contains("damaged") })
+        XCTAssertTrue(try String(contentsOf: support.appendingPathComponent(kept), encoding: .utf8).contains("BROKEN"))
+        XCTAssertNil(store.problem)
+        XCTAssertEqual(self.store().knownPeople.map(\.displayName), ["Sam Sample"])
+        XCTAssertNil(self.store().problem)
+    }
+
+    /// One damaged file must not touch or hide the other.
+    func testOtherFileStillLoads() throws {
+        try damage(people)
+        try write("file_organizer_profile.json", to: support, fullName: "Alex Example")
+        XCTAssertEqual(store().profile.fullName, "Alex Example")
+    }
+
+    func testFailedSaveIsReported() throws {
+        try "a file, so no folder can be made here".write(to: base.appendingPathComponent("Support"), atomically: true, encoding: .utf8)
+        let store = store()
+        XCTAssertNil(store.problem, "nothing saved yet is not a problem")
+        XCTAssertFalse(store.save())
+        XCTAssertNotNil(store.problem)
+    }
+
+    func testUnreadableFileIsNotReplaced() throws {
+        try write(people, to: support, fullName: "x")
+        let file = support.appendingPathComponent(people)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = store()
+        XCTAssertNotNil(store.problem)
+        store.save()
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: support.path).contains { $0.contains("damaged") })
+    }
 }

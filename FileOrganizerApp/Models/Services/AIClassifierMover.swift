@@ -45,6 +45,8 @@ struct PlannedMove: Identifiable {
 
     var fileName: String { folder?.name ?? source.lastPathComponent }
     var isCorrected: Bool { predicted != nil }
+    /// No service answered for it, and the user has not placed it either.
+    var isUnanswered: Bool { classification.serviceFailure != nil && !confirmed }
     /// A guess nobody has checked: listed in the dry run but never moved.
     var needsReview: Bool { (classification.needsReview || folder?.hold != nil) && !confirmed }
     /// A person found in the name who is not in Known People. Asked about separately,
@@ -78,25 +80,83 @@ struct MoveLog: Codable {
         sourceFolder.appendingPathComponent(directoryName, isDirectory: true)
     }
 
-    /// Most recent finished run in `sourceFolder` that can still be undone, if any.
-    static func latest(in sourceFolder: URL) -> URL? { newest(withExtension: "json", in: sourceFolder) }
-
-    /// Most recent run that never finished and can still be undone, if any.
-    static func interrupted(in sourceFolder: URL) -> URL? { newest(withExtension: inProgressExtension, in: sourceFolder) }
-
-    private static func newest(withExtension ext: String, in sourceFolder: URL) -> URL? {
-        let logs = (try? FileManager.default.contentsOfDirectory(
-            at: directory(in: sourceFolder), includingPropertiesForKeys: nil)) ?? []
-        return logs
-            .filter { $0.lastPathComponent.hasPrefix("moves-") && $0.pathExtension == ext }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-            .first(where: canUndo)
+    /// A run that can still be undone, at least in part.
+    struct Run: Identifiable {
+        let url: URL
+        let date: Date
+        /// Items that can still go back. A folder that moved whole counts once.
+        let itemCount: Int
+        /// The app quit while the run was moving files.
+        let wasInterrupted: Bool
+        var id: URL { url }
     }
 
-    /// True when at least one item in the log is still where the run put it.
-    static func canUndo(_ url: URL) -> Bool {
-        guard let log = try? load(from: url) else { return false }
-        return log.entries.contains { FileManager.default.fileExists(atPath: $0.to) }
+    /// Every run in `sourceFolder` that can still be undone, newest first.
+    static func runs(in sourceFolder: URL) -> [Run] {
+        var laterPlaces: Set<String> = []
+        var runs: [Run] = []
+        for (url, log) in logs(in: directory(in: sourceFolder)) {
+            let count = log.entries.filter {
+                log.allows($0) && FileManager.default.fileExists(atPath: $0.to) && !laterPlaces.contains(place($0))
+            }.count
+            if count > 0 {
+                runs.append(Run(url: url, date: log.createdAt, itemCount: count,
+                                wasInterrupted: url.pathExtension == inProgressExtension))
+            }
+            laterPlaces.formUnion(log.entries.map(place))
+        }
+        return runs
+    }
+
+    /// Readable logs in `directory`, newest first.
+    private static func logs(in directory: URL) -> [(url: URL, log: MoveLog)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { $0.lastPathComponent.hasPrefix("moves-") && ["json", inProgressExtension].contains($0.pathExtension) }
+            .compactMap { url in (try? load(from: url)).map { (url, $0) } }
+            // The date in the log has no fractions of a second, the one in the name has.
+            .sorted { ($0.log.createdAt, $0.url.lastPathComponent) > ($1.log.createdAt, $1.url.lastPathComponent) }
+    }
+
+    /// Where later runs put their items. Something there now is theirs, even if this run once used the same place.
+    static func placesOfLaterRuns(than url: URL) -> Set<String> {
+        let newestFirst = logs(in: url.deletingLastPathComponent())
+        return Set(newestFirst.prefix { $0.url.lastPathComponent != url.lastPathComponent }.flatMap { $0.log.entries.map(place) })
+    }
+
+    static func place(_ entry: Entry) -> String { URL(fileURLWithPath: entry.to).resolvingSymlinksInPath().path }
+
+    /// Most recent finished run in `sourceFolder` that can still be undone, if any.
+    static func latest(in sourceFolder: URL) -> URL? { runs(in: sourceFolder).first { !$0.wasInterrupted }?.url }
+
+    /// Most recent run that never finished and can still be undone, if any.
+    static func interrupted(in sourceFolder: URL) -> URL? { runs(in: sourceFolder).first(where: \.wasInterrupted)?.url }
+
+    /// Whether undo may follow `entry`: both ends lie inside the organized folder, outside anything that
+    /// belongs to macOS or an app. A downloaded folder can bring its own log, so its paths are not trusted.
+    func allows(_ entry: Entry) -> Bool {
+        guard let root = Self.realPath(sourceFolder) else { return false }
+        return [entry.from, entry.to].allSatisfy { path in
+            // The item itself may be a link, which is moved as a link. Only its folder is followed.
+            guard !path.split(separator: "/").contains(".."),
+                  let folder = Self.realPath((path as NSString).deletingLastPathComponent) else { return false }
+            return (folder == root || folder.hasPrefix(root == "/" ? root : root + "/"))
+                && !SystemFolders.current.isOffLimits(URL(fileURLWithPath: folder))
+        }
+    }
+
+    /// `path` with every link followed. Folders that do not exist yet are kept as they are.
+    private static func realPath(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        if let resolved = realpath(path, nil) {
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        var info = stat()
+        // Something is there but cannot be followed, such as a link to nowhere.
+        guard lstat(path, &info) != 0, errno == ENOENT,
+              let parent = realPath((path as NSString).deletingLastPathComponent) else { return nil }
+        return (parent as NSString).appendingPathComponent((path as NSString).lastPathComponent)
     }
 
     /// Reads a finished log, or an in-progress one (a header line, then one line per move).
@@ -200,13 +260,47 @@ private final class MoveJournal {
 }
 
 struct UndoResults {
+    enum Reason {
+        /// No longer where the run put it: moved, renamed or deleted since.
+        case missing
+        /// Another item is at the original place.
+        case nameTaken
+        /// The item there now was put there by a later run, which has to be undone first.
+        case laterRun
+        /// The log points outside the organized folder, where undo never goes.
+        case outside
+        case failed(String)
+    }
+
+    /// An item that did not go back. It stays in the log, so undo can be tried again.
+    struct Skipped {
+        let name: String
+        /// Folder the run put it in, and its original place, within the organized folder.
+        let folder: String
+        let original: String
+        let reason: Reason
+
+        var message: String {
+            switch reason {
+            case .missing: return "\(name): no longer in \(folder)"
+            case .nameTaken: return "\(name): stays in \(folder), because another item is now at \(original)"
+            case .laterRun: return "\(name): a later run used the same place in \(folder). Undo that run first"
+            case .outside: return "\(name): skipped, because the log points outside this folder"
+            case .failed(let problem): return "\(name): could not be moved back from \(folder): \(problem)"
+            }
+        }
+    }
+
     let restored: Int
-    /// Files no longer at their organised location (moved or deleted since).
-    let missing: Int
-    /// Original location is occupied by another file, so it was left where it is.
-    let conflicts: Int
-    let errors: Int
+    let skipped: [Skipped]
+
+    private func count(_ reasons: Reason...) -> Int { skipped.filter { reasons.contains($0.reason) }.count }
+    var missing: Int { count(.missing) }
+    var conflicts: Int { count(.nameTaken) }
+    var refused: Int { count(.outside) }
 }
+
+extension UndoResults.Reason: Equatable {}
 
 /// File mover that uses AI/LLM classification instead of keywords.
 ///
@@ -226,6 +320,10 @@ class AIClassifierMover {
     var rechecksFiledFiles = false
     /// Folders the last `classifyAll` opened or left alone, for the dry run.
     private(set) var folderPlan = FolderPlan()
+    /// Why the last `classifyAll` stopped asking the AI before the end. Nil when it asked about everything.
+    private(set) var stoppedAsking: String?
+    /// Items in a row without any answer after which the service counts as down.
+    private static let failuresBeforeStopping = 5
 
     init(
         sourceFolder: URL,
@@ -308,11 +406,24 @@ class AIClassifierMover {
         let totalFiles = fileMetadata.count + folderPlan.bundles.count
         var processed = 0
 
+        stoppedAsking = nil
+        var failuresInARow = 0
+        /// Asking on after the service refused, or went quiet, only costs time and money.
+        func check(_ results: [ClassificationResult]) {
+            let failures = results.compactMap(\.serviceFailure)
+            if let refusal = failures.first(where: \.endsRun) { stoppedAsking = refusal.message; return }
+            if results.contains(where: { $0.serviceFailure == nil && $0.method != .user }) { failuresInARow = 0; return }
+            failuresInARow += failures.count
+            if failuresInARow >= Self.failuresBeforeStopping { stoppedAsking = failures.last?.message }
+        }
+
         for bundle in folderPlan.bundles {
             try Task.checkCancellation()
-            let item = await entry(for: bundle, known: knownFolders[bundle.members.map(\.path)])
+            let known = knownFolders[bundle.members.map(\.path)]
+            let item = await entry(for: bundle, known: known)
             // Stopped requests come back as failures, not as errors. They must not become a dry run.
             try Task.checkCancellation()
+            if known == nil, stoppedAsking == nil { check([item.classification]) }
             all.append(item)
             processed += 1
             progressCallback(processed, totalFiles, item.fileName, item.relativePath)
@@ -324,7 +435,13 @@ class AIClassifierMover {
             try Task.checkCancellation()
             let batchEnd = min(batchStart + batchSize, fileMetadata.count)
             let batch = Array(fileMetadata[batchStart..<batchEnd])
-            let classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
+            let classifications: [ClassificationResult]
+            if let stoppedAsking {
+                classifications = batch.map { classificationManager.resultWithoutAsking(for: $0.1, because: stoppedAsking) }
+            } else {
+                classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
+                check(classifications)
+            }
             try Task.checkCancellation()
 
             for (index, (fileURL, metadata)) in batch.enumerated() {
@@ -458,6 +575,8 @@ class AIClassifierMover {
                                                   reasoning: "you chose this folder", method: .user)
         } else if let known, known.classification.method != .user {
             classification = known.classification
+        } else if let stoppedAsking {
+            classification = classificationManager.resultWithoutAsking(for: metadata, because: stoppedAsking)
         } else {
             classification = await classificationManager.classifyFile(metadata)
         }
@@ -622,6 +741,12 @@ class AIClassifierMover {
                     target = url
                 }
                 let record = MoveLog.Entry(from: source.path, to: target.path)
+                // A category folder can be a link to somewhere else. Undo would not follow it, so neither does this.
+                guard log.allows(record) else {
+                    errors += 1
+                    print("Not moved, because it would leave the folder: \(item.fileName)")
+                    continue
+                }
                 let activeJournal = try journal ?? MoveJournal(for: log, in: sourceFolder)
                 journal = activeJournal
                 do {
@@ -661,37 +786,43 @@ class AIClassifierMover {
 
     /// Move every file in the log back to where it came from, newest move first.
     /// Never overwrites: if the original location is now taken, that file is left in place.
+    /// Never reaches outside the organized folder, whatever the log says.
     @discardableResult
     static func undo(logAt logURL: URL) throws -> UndoResults {
         let log = try MoveLog.load(from: logURL)
         let fm = FileManager.default
-        var restored = 0, missing = 0, conflicts = 0, errors = 0
+        let laterPlaces = MoveLog.placesOfLaterRuns(than: logURL)
+        let folders = DryRunPlanner(sourceFolder: URL(fileURLWithPath: log.sourceFolder))
+        var restored = 0
+        var skipped: [UndoResults.Skipped] = []
         var remaining: [MoveLog.Entry] = []
 
         for entry in log.entries.reversed() {
             let current = URL(fileURLWithPath: entry.to)
             let original = URL(fileURLWithPath: entry.from)
+            func skip(_ reason: UndoResults.Reason) {
+                remaining.append(entry)
+                skipped.append(.init(name: current.lastPathComponent,
+                                     folder: DryRunReport.display(folders.relativeFolder(of: current.deletingLastPathComponent())),
+                                     original: folders.relativeFolder(of: original), reason: reason))
+            }
+            guard log.allows(entry) else { skip(.outside); continue }
             guard fm.fileExists(atPath: current.path) else {
                 // Already back, or never moved because the run was cut short: nothing left to do.
                 if fm.fileExists(atPath: original.path) { continue }
-                // It may only be away for a while, so it stays in the log.
-                missing += 1
-                remaining.append(entry)
+                // It may only be away for a while.
+                skip(.missing)
                 continue
             }
-            guard !fm.fileExists(atPath: original.path) else {
-                conflicts += 1
-                remaining.append(entry)
-                continue
-            }
+            guard !laterPlaces.contains(MoveLog.place(entry)) else { skip(.laterRun); continue }
+            guard !fm.fileExists(atPath: original.path) else { skip(.nameTaken); continue }
             do {
                 try fm.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fm.moveItem(at: current, to: original)
                 restored += 1
                 FileScanning.removeEmptyFolders(from: current.deletingLastPathComponent(), upTo: URL(fileURLWithPath: log.sourceFolder))
             } catch {
-                errors += 1
-                remaining.append(entry)
+                skip(.failed(error.localizedDescription))
             }
         }
 
@@ -704,7 +835,7 @@ class AIClassifierMover {
             try? rest.save(to: logURL)
         }
 
-        return UndoResults(restored: restored, missing: missing, conflicts: conflicts, errors: errors)
+        return UndoResults(restored: restored, skipped: skipped)
     }
 
     // MARK: - Plan + apply in one call
