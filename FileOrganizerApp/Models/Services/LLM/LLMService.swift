@@ -11,5 +11,11 @@ import Foundation
 
 protocol LLMService {
     func generateCompletion(prompt: String) async throws -> String
+    /// Service and model, for the debug log.
+    var logName: String { get }
+}
+
+extension LLMService {
+    var logName: String { "\(type(of: self))" }
 }
 

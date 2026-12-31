@@ -29,6 +29,8 @@ class AnthropicLLMService: LLMService {
         self.maxTokens = maxTokens
     }
 
+    var logName: String { "Anthropic \(model)" }
+
     func generateCompletion(prompt: String) async throws -> String {
         try await CloudRequest.send(makeRequest(prompt: prompt), read: Self.text)
     }

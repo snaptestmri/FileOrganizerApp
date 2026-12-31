@@ -43,6 +43,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.removeObject(forKey: "classification_mode")
         ErrorLog.shared.keep(in: ErrorLog.defaultFolder)
+        if UserDefaults.standard.bool(forKey: DebugLog.settingKey) { DebugLog.shared.turnOn(in: ErrorLog.defaultFolder) }
         APIKeyStore.shared.moveOldKeys()
 
         #if DEBUG

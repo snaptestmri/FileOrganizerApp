@@ -44,6 +44,9 @@ class FileClassificationManager {
     }
     
     // MARK: - Public Methods
+
+    /// Service and model, for the debug log.
+    var serviceName: String { llmService.logName }
     
     /// The user's saved answer for this file, if there is one.
     func savedAnswer(for metadata: FileMetadata) -> ClassificationLabel? { promptBuilder.pastAnswers.answer(for: metadata) }
@@ -93,7 +96,10 @@ class FileClassificationManager {
     /// Classify a file using LLM with fallback to rule-based classification
     func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
         // The user already said where this file goes.
-        if let saved = savedResult(for: metadata) { return saved }
+        if let saved = savedResult(for: metadata) {
+            DebugLog.shared.write("saved answer used, AI not asked")
+            return saved
+        }
 
         let startTime = Date()
         var llmProblem: String?
@@ -109,6 +115,8 @@ class FileClassificationManager {
         do {
             result = try await classifyWithLLM(metadata: metadata, preCategory: preCategory)
             if let result {
+                // The folder is one of the fixed list, checked in `classifyWithLLM`.
+                DebugLog.shared.write("answer \(result.category)/\(result.subfolder), confidence \(String(format: "%.2f", result.confidence)), \(DebugLog.seconds(since: startTime))")
                 let reason = result.reasoning ?? "(no reasoning provided)"
                 print("✅ \(metadata.fileName) → \(result.category)/\(result.subfolder) (\(String(format: "%.2f", result.confidence))) — \(reason)")
             }
@@ -205,12 +213,14 @@ class FileClassificationManager {
         }
     }
     
-    /// Batch classify multiple files
-    func classifyFiles(_ files: [FileMetadata]) async -> [ClassificationResult] {
+    /// Batch classify multiple files. `items` are their names in the debug log.
+    func classifyFiles(_ files: [FileMetadata], items: [String] = []) async -> [ClassificationResult] {
         await withTaskGroup(of: (Int, ClassificationResult).self) { group in
             for (index, file) in files.enumerated() {
                 group.addTask {
-                    let result = await self.classifyFile(file)
+                    let result = await DebugLog.$item.withValue(items.indices.contains(index) ? items[index] : nil) {
+                        await self.classifyFile(file)
+                    }
                     return (index, result)
                 }
             }
@@ -240,6 +250,7 @@ class FileClassificationManager {
         #endif
         
         // Call LLM service
+        DebugLog.shared.write("asking the AI, prompt of \(prompt.count) characters")
         let response = try await llmService.generateCompletion(prompt: prompt)
         
         // Parse and validate response
@@ -256,6 +267,8 @@ class FileClassificationManager {
             metadata: metadata
         )
         if normalized.category != result.category || normalized.subfolder != result.subfolder {
+            let known = ClassificationSchema.allows(category: result.category, subfolder: result.subfolder)
+            DebugLog.shared.write("a rule changed the answer from \(known ? "\(result.category)/\(result.subfolder)" : "an unknown folder")")
             print("↪️ \(metadata.fileName): corrected \(result.category)/\(result.subfolder) → \(normalized.category)/\(normalized.subfolder)")
         }
 
@@ -267,6 +280,7 @@ class FileClassificationManager {
         }
 
         guard UntrustedText.givesOrders(metadata) else { return normalized }
+        DebugLog.shared.write("the file reads like orders to an AI, so confidence is limited")
         return ClassificationResult(
             category: normalized.category, subfolder: normalized.subfolder,
             confidence: min(normalized.confidence, Self.confidenceForOrders),

@@ -191,7 +191,8 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | Folder choices | `~/Library/Application Support/FileOrganizerApp/folder-decisions.jsonl` |
 | Profile and known people | `file_organizer_profile.json` and `file_organizer_known_people.json` in `~/Library/Application Support/FileOrganizerApp/`. Files from older versions are moved there from `~/Documents` |
 | API keys | The macOS Keychain (`APIKeyStore`). Keys saved by older versions are moved there when the app starts |
-| Error log | `~/Library/Logs/FileOrganizerApp/errors.log`, readable only by the user. It holds the time, the task and an error code, never file names, contents or keys. Above 512 KB it starts again and keeps one older file. Settings → Show Error Log opens it |
+| Error log | `~/Library/Logs/FileOrganizerApp/errors.log`, readable only by the user. It holds the time, the task and an error code, never file names, contents or keys. Above 512 KB it starts again and keeps one older file. Settings → Show Logs opens the folder |
+| Debug log | `debug.log` in the same folder, only while **Debug Logging** is on in Settings (off by default). It holds each step of a run: service and model, times, retries, HTTP status, answers, why items were held, moves and undo. Items are numbers; it never holds names, paths, file text, prompts, reasoning or keys. Above 5 MB it starts again and keeps one older file |
 
 ---
 

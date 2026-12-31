@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var openAITestResult: String? = nil
     @State private var anthropicTestResult: String? = nil
     @State private var showError = false
+    @AppStorage(DebugLog.settingKey) private var debugLogging = false
     @State private var errorMessage = ""
     @ObservedObject private var profileStore = ProfileStore.shared
     @State private var aliasesText: String = ""
@@ -415,12 +416,28 @@ struct SettingsView: View {
             HStack {
                 InfoRow(
                     icon: "exclamationmark.triangle",
-                    title: "Error Log",
+                    title: "Logs",
                     description: "Errors are saved on this Mac without file names, contents or keys."
                 )
                 Spacer()
-                Button("Show Error Log", action: showErrorLog)
+                Button("Show Logs", action: showLogs)
                     .controlSize(.small)
+            }
+
+            HStack {
+                InfoRow(
+                    icon: "ladybug",
+                    title: "Debug Logging",
+                    description: "Also saves each step of a run: times, answers, and why items were held or not moved. Files appear only as numbers. Turn it on, then repeat what went wrong."
+                )
+                Spacer()
+                Toggle("Debug Logging", isOn: $debugLogging)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .onChange(of: debugLogging) { _, isOn in
+                        if isOn { DebugLog.shared.turnOn(in: ErrorLog.defaultFolder) } else { DebugLog.shared.turnOff() }
+                    }
             }
         }
     }
@@ -609,13 +626,14 @@ struct SettingsView: View {
         }
     }
 
-    private func showErrorLog() {
-        let file = ErrorLog.shared.fileURL ?? ErrorLog.defaultFolder
-        guard FileManager.default.fileExists(atPath: file.path) else {
+    private func showLogs() {
+        let files = ["debug.log", "errors.log"].map { ErrorLog.defaultFolder.appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !files.isEmpty else {
             showError(message: "Nothing has been logged.")
             return
         }
-        NSWorkspace.shared.activateFileViewerSelecting([file])
+        NSWorkspace.shared.activateFileViewerSelecting(files)
     }
 
     private func saveOpenAIKey() {

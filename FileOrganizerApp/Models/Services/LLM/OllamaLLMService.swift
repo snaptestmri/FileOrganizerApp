@@ -85,6 +85,8 @@ class OllamaLLMService: LLMService {
         try OrderedJSON.data(requestBody(prompt: prompt), keyOrder: ClassificationSchema.fieldOrder)
     }
 
+    var logName: String { "Ollama \(model)" }
+
     func generateCompletion(prompt: String) async throws -> String {
         let url = baseURL.appendingPathComponent("api/generate")
         var request = URLRequest(url: url)
@@ -96,6 +98,7 @@ class OllamaLLMService: LLMService {
         // Retry logic for timeout errors
         var lastError: Error?
         for attempt in 0...maxRetries {
+            let start = Date()
             do {
                 let (data, response) = try await urlSession.data(for: request)
                 
@@ -103,6 +106,7 @@ class OllamaLLMService: LLMService {
                     throw NSError(domain: "OllamaLLMService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid response from Ollama"])
                 }
                 
+                DebugLog.shared.write("try \(attempt + 1): HTTP \(httpResponse.statusCode) after \(DebugLog.seconds(since: start))")
                 guard httpResponse.statusCode == 200 else {
                     let errorMsg = "Ollama API returned error: HTTP \(httpResponse.statusCode)"
                     throw NSError(domain: "OllamaLLMService", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMsg])
@@ -121,6 +125,7 @@ class OllamaLLMService: LLMService {
                 // Only retry on timeout errors, and only if we have retries left
                 if isTimeout && attempt < maxRetries {
                     let delay = Double(attempt + 1) * 2.0 // Exponential backoff: 2s, 4s
+                    DebugLog.shared.write("try \(attempt + 1) timed out after \(DebugLog.seconds(since: start)), next in \(delay) s")
                     print("⚠️ Ollama request timed out (attempt \(attempt + 1)/\(maxRetries + 1)). Retrying in \(delay)s...")
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     continue
