@@ -14,6 +14,9 @@ class OpenAILLMService: LLMService {
     /// Shutdown dates: https://developers.openai.com/api/docs/deprecations
     static let defaultModel = "gpt-5.6-terra"
 
+    /// Checked 2026-12-31 on https://developers.openai.com/api/docs/models/gpt-5.6-terra
+    static let price = TokenPrice(input: 2, output: 12)
+
     private let apiKey: String
     private let model: String
     private let maxTokens: Int

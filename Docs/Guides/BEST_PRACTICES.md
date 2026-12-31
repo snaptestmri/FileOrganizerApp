@@ -182,76 +182,7 @@ func classifyWithRetry(_ metadata: FileMetadata, maxRetries: Int = 3) async thro
 
 #### 1. Store API Keys in Keychain
 
-**Create a KeychainManager**:
-
-```swift
-import Security
-
-class KeychainManager {
-    static let shared = KeychainManager()
-    
-    private let service = "com.fileorganizer.app"
-    
-    func store(apiKey: String, for service: String) throws {
-        let data = apiKey.data(using: .utf8)!
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: "apiKey",
-            kSecValueData as String: data
-        ]
-        
-        // Delete existing
-        SecItemDelete(query as CFDictionary)
-        
-        // Add new
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw KeychainError.storeFailed(status)
-        }
-    }
-    
-    func retrieve(for service: String) throws -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: "apiKey",
-            kSecReturnData as String: true
-        ]
-        
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let apiKey = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        
-        return apiKey
-    }
-}
-
-enum KeychainError: Error {
-    case storeFailed(OSStatus)
-    case retrieveFailed(OSStatus)
-}
-```
-
-**Update LLM Services**:
-
-```swift
-class OpenAILLMService: LLMService {
-    private let apiKey: String
-    
-    init(serviceName: String = "openai") throws {
-        guard let key = try KeychainManager.shared.retrieve(for: serviceName) else {
-            throw KeychainError.retrieveFailed(errSecItemNotFound)
-        }
-        self.apiKey = key
-    }
-}
-```
+Done: use `APIKeyStore`. Never put a key in `UserDefaults`, a log or a test.
 
 #### 2. Never Log Sensitive Data
 
@@ -902,7 +833,7 @@ func accessFile(_ url: URL) throws -> Data {
 
 ### High Priority
 1. **Replace `print()` with proper logging** (82 instances)
-2. **Store API keys in Keychain** (security critical)
+2. ~~**Store API keys in Keychain**~~ (done)
 3. **Remove `fatalError`** from production code
 4. **Add rate limiting** for API calls
 

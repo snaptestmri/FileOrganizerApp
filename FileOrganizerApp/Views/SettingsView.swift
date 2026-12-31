@@ -261,8 +261,7 @@ struct SettingsView: View {
             placeholder: "sk-...",
             onClear: {
                 openAIKey = ""
-                UserDefaults.standard.removeObject(forKey: "openai_api_key")
-                hasExistingOpenAIKey = false
+                hasExistingOpenAIKey = !removeKey(.openAI)
             },
             onSave: saveOpenAIKey,
             onTest: testOpenAIKey,
@@ -280,7 +279,7 @@ struct SettingsView: View {
             icon: "sparkles",
             iconColor: .purple,
             title: "Anthropic (Claude)",
-            subtitle: "Claude 3 Opus, Sonnet, Haiku models",
+            subtitle: "Uses \(AnthropicLLMService.defaultModel)",
             trailing: {
                 statusBadge(isConfigured: hasExistingAnthropicKey, isTesting: anthropicTesting, testResult: anthropicTestResult)
             }
@@ -292,8 +291,7 @@ struct SettingsView: View {
                 placeholder: "sk-ant-...",
                 onClear: {
                     anthropicKey = ""
-                    UserDefaults.standard.removeObject(forKey: "anthropic_api_key")
-                    hasExistingAnthropicKey = false
+                    hasExistingAnthropicKey = !removeKey(.anthropic)
                 },
                 onSave: saveAnthropicKey,
                 onTest: testAnthropicKey,
@@ -399,7 +397,7 @@ struct SettingsView: View {
             InfoRow(
                 icon: "lock.shield",
                 title: "Security",
-                description: "API keys are stored locally in UserDefaults. For production use, consider Keychain storage."
+                description: "API keys are kept in the macOS Keychain. macOS may ask you to allow this app to use them, for example after an update."
             )
 
             InfoRow(
@@ -413,6 +411,17 @@ struct SettingsView: View {
                 title: "Privacy",
                 description: "With Ollama nothing leaves this Mac. OpenAI and Anthropic receive, for each file they classify: its name, type, size and date, its folder's name, up to 5 neighbouring file names, its keywords, the site it was downloaded from, up to 500 characters of its text, and your name, aliases and region. A known person is named only when the file mentions them."
             )
+
+            HStack {
+                InfoRow(
+                    icon: "exclamationmark.triangle",
+                    title: "Error Log",
+                    description: "Errors are saved on this Mac without file names, contents or keys."
+                )
+                Spacer()
+                Button("Show Error Log", action: showErrorLog)
+                    .controlSize(.small)
+            }
         }
     }
 
@@ -456,12 +465,12 @@ struct SettingsView: View {
                 .help(showKey.wrappedValue ? "Hide API key" : "Show API key")
 
                 if !key.wrappedValue.isEmpty {
-                    Button(action: onClear) {
+                    Button(action: { key.wrappedValue = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Clear API key")
+                    .help("Clear what you typed")
                 }
             }
 
@@ -472,7 +481,12 @@ struct SettingsView: View {
 
                 Button("Test", action: onTest)
                     .buttonStyle(.bordered)
-                    .disabled(key.wrappedValue.isEmpty || isTesting)
+                    .disabled((key.wrappedValue.isEmpty && !hasExisting) || isTesting)
+
+                if hasExisting {
+                    Button("Remove Key", role: .destructive, action: onClear)
+                        .buttonStyle(.bordered)
+                }
 
                 if isSaved {
                     HStack(spacing: 4) {
@@ -557,8 +571,8 @@ struct SettingsView: View {
     
     private func loadAPIKeys() {
         // Check if keys exist (but don't load them for security)
-        hasExistingOpenAIKey = UserDefaults.standard.string(forKey: "openai_api_key") != nil
-        hasExistingAnthropicKey = UserDefaults.standard.string(forKey: "anthropic_api_key") != nil
+        hasExistingOpenAIKey = APIKeyStore.shared.has(.openAI)
+        hasExistingAnthropicKey = APIKeyStore.shared.has(.anthropic)
         
         // Keep fields empty - don't set placeholder as actual value
         // This allows text to display properly when user types/pastes
@@ -566,6 +580,44 @@ struct SettingsView: View {
         anthropicKey = ""
     }
     
+    private func savedKey(_ key: APIKey) -> String? {
+        do {
+            return try APIKeyStore.shared.read(key)
+        } catch {
+            ErrorLog.shared.record("Reading a key", error)
+            return nil
+        }
+    }
+
+    /// False when it failed; the user is told why.
+    private func saveKey(_ value: String, for key: APIKey) -> Bool {
+        changeKeychain("The key could not be saved") { try APIKeyStore.shared.save(value, for: key) }
+    }
+
+    private func removeKey(_ key: APIKey) -> Bool {
+        changeKeychain("The key could not be removed") { try APIKeyStore.shared.remove(key) }
+    }
+
+    private func changeKeychain(_ failure: String, _ change: () throws -> Void) -> Bool {
+        do {
+            try change()
+            return true
+        } catch {
+            ErrorLog.shared.record("Changing a key", error)
+            showError(message: "\(failure): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func showErrorLog() {
+        let file = ErrorLog.shared.fileURL ?? ErrorLog.defaultFolder
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            showError(message: "Nothing has been logged.")
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
     private func saveOpenAIKey() {
         guard !openAIKey.isEmpty else {
             showError(message: "Please enter an API key to save")
@@ -577,7 +629,7 @@ struct SettingsView: View {
             return
         }
         
-        UserDefaults.standard.set(openAIKey, forKey: "openai_api_key")
+        guard saveKey(openAIKey, for: .openAI) else { return }
         hasExistingOpenAIKey = true
         openAISaved = true
         
@@ -597,7 +649,7 @@ struct SettingsView: View {
             return
         }
         
-        UserDefaults.standard.set(anthropicKey, forKey: "anthropic_api_key")
+        guard saveKey(anthropicKey, for: .anthropic) else { return }
         hasExistingAnthropicKey = true
         anthropicSaved = true
         
@@ -607,10 +659,10 @@ struct SettingsView: View {
     }
     
     private func testOpenAIKey() {
-        // Get actual key from UserDefaults if testing existing key
+        // An empty field means the saved key
         let keyToTest: String
         if openAIKey.isEmpty {
-            if let existingKey = UserDefaults.standard.string(forKey: "openai_api_key") {
+            if let existingKey = savedKey(.openAI) {
                 keyToTest = existingKey
             } else {
                 showError(message: "Please enter a valid API key to test")
@@ -647,10 +699,10 @@ struct SettingsView: View {
     }
     
     private func testAnthropicKey() {
-        // Get actual key from UserDefaults if testing existing key
+        // An empty field means the saved key
         let keyToTest: String
         if anthropicKey.isEmpty {
-            if let existingKey = UserDefaults.standard.string(forKey: "anthropic_api_key") {
+            if let existingKey = savedKey(.anthropic) {
                 keyToTest = existingKey
             } else {
                 showError(message: "Please enter a valid API key to test")

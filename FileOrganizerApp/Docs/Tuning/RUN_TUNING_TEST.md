@@ -12,7 +12,7 @@ In another terminal, from the project root:
 QUICK_TUNING_FOLDER=~/Downloads swift test --filter QuickTuningTestMinimal.testQuickTuningSimple
 ```
 
-Without `QUICK_TUNING_FOLDER` it uses `~/Downloads`. If the folder has no files, it makes sample files. To test more files, change `maxFiles` in [QuickTuningTestMinimal.swift](../../../Tests/QuickTuningTestMinimal.swift).
+Without `QUICK_TUNING_FOLDER`, or if that folder is empty, it makes sample files. To test more files, change `maxFiles` in [QuickTuningTestMinimal.swift](../../../Tests/QuickTuningTestMinimal.swift).
 
 ## Output
 

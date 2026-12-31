@@ -41,14 +41,14 @@ Implementation lives under `FileOrganizerApp/Models/Services/Evaluation/`.
 ## Running tests (phase 0)
 
 ```bash
-# Uses ~/Downloads when EVAL_FOLDER is unset (sample fixtures if empty)
+# Uses sample files when EVAL_FOLDER is unset
 swift test --filter EvaluationHarnessTests
 
 # Override folder and file count
 EVAL_FOLDER=~/Documents EVAL_MAX_FILES=5 swift test --filter EvaluationHarnessTests
 ```
 
-`EvaluationHarnessTests` loads config via `EvaluationConfig.forHarnessTests()`, which calls `fromEnvironment()` and defaults to `~/Downloads` when no folder env var is set.
+`EvaluationHarnessTests` loads config via `EvaluationConfig.forHarnessTests()`, which calls `fromEnvironment()` and uses made-up sample files when no folder is set.
 
 ## Swift usage
 
@@ -113,7 +113,7 @@ swift test --filter ClassifierComparisonTests.testCompareWithOllamaWhenAvailable
 EVAL_FOLDER=~/Downloads EVAL_MAX_FILES=10 swift test --filter ClassifierComparisonTests.testCompareAll
 ```
 
-OpenAI key: `OPENAI_API_KEY` env var or `openai_api_key` in app UserDefaults.
+OpenAI key: the `OPENAI_API_KEY` environment variable. The key saved in the app is not used.
 
 Output: console report (`printReport`) and `exportCSV()` with columns per backend plus `allAgree`.
 

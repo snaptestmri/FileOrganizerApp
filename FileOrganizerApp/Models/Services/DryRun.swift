@@ -96,7 +96,7 @@ struct DryRunReport {
                 r.kind.rawValue,
                 String(r.fileCount),
             ]
-            out += fields.map(Self.csvEscape).joined(separator: ",") + "\n"
+            out += CSV.line(fields)
         }
         return out
     }
@@ -115,11 +115,6 @@ struct DryRunReport {
     /// "" means the top of the organised folder.
     static func display(_ relative: String) -> String {
         relative.isEmpty ? "(top level)" : relative
-    }
-
-    static func csvEscape(_ value: String) -> String {
-        guard value.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" }) else { return value }
-        return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }
 

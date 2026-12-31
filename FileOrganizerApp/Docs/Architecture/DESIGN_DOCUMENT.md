@@ -190,7 +190,8 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | Corrections and confirmations | `~/Library/Application Support/FileOrganizerApp/labels.jsonl`, readable only by the user. It holds file names and answers. A file's text is kept only as a salted fingerprint, enough to recognise the same text again. Settings → Saved Answers clears it |
 | Folder choices | `~/Library/Application Support/FileOrganizerApp/folder-decisions.jsonl` |
 | Profile and known people | `file_organizer_profile.json` and `file_organizer_known_people.json` in `~/Library/Application Support/FileOrganizerApp/`. Files from older versions are moved there from `~/Documents` |
-| API keys | App preferences (`UserDefaults`), as plain text |
+| API keys | The macOS Keychain (`APIKeyStore`). Keys saved by older versions are moved there when the app starts |
+| Error log | `~/Library/Logs/FileOrganizerApp/errors.log`, readable only by the user. It holds the time, the task and an error code, never file names, contents or keys. Above 512 KB it starts again and keeps one older file. Settings → Show Error Log opens it |
 
 ---
 
@@ -216,6 +217,18 @@ The prompt is the same for every service. For each file it contains:
 | Earlier answers for similar files, only with Ollama | Earlier answers, with cloud services |
 
 Files already in a `Category/Subfolder` folder are not sent, unless **Check files that are already filed again** is on.
+
+**Before a cloud run** the app shows how many items would be sent and an estimated cost, and sends nothing until the user agrees. This also covers Ask Again and folder choices. After a no, answers already received are kept.
+
+**File text is not trusted.** A document can contain text aimed at the AI. In the prompt, everything that comes from the file is between `<file_data>` markers that the file cannot fake, and the AI is told not to follow instructions found there. A file whose text reads like orders to an AI is always held for review (`UntrustedText`). This lowers the risk but cannot remove it: the dry run and undo are the safety net.
+
+**CSV exports** put an apostrophe before a value that a spreadsheet would run as a formula (`CSV`).
+
+### Permissions
+
+The app asks for no special permission. Plain HTTP is allowed only to this Mac and the local network, for Ollama.
+
+The app is not sandboxed. It would lose access to a folder after closing, which would break undoing older runs, and it could not run `unzip`, which it uses to read Word files. Releases use the hardened runtime instead. See [RELEASING.md](../../../Docs/RELEASING.md).
 
 ---
 
@@ -244,14 +257,13 @@ Files already in a `Category/Subfolder` folder are not sent, unless **Check file
 swift test
 ```
 
-Tests use stub services and temporary folders. Some evaluation and tuning tests read (never change) `~/Downloads` and use Ollama when it is running. GitHub builds the app and runs the tests on each pull request and each push to `main`, without a real AI service. See [AutomatedTests-README.md](../Testing/AutomatedTests-README.md) and [EVALUATION.md](../Testing/EVALUATION.md).
+Tests use stub services and temporary folders. They never read the user's own files unless `EVAL_FOLDER` or `QUICK_TUNING_FOLDER` names a folder. Some use Ollama when it is running. GitHub builds the app and runs the tests on each pull request and each push to `main`, without a real AI service. See [AutomatedTests-README.md](../Testing/AutomatedTests-README.md) and [EVALUATION.md](../Testing/EVALUATION.md).
 
 ---
 
 ## 12. Known gaps
 
-- API keys are not in the Keychain.
 - The text preview cannot be turned off, also for cloud services.
-- No cost estimate or rate limiting for cloud services.
+- No rate limiting or spending limit for cloud services. The cost shown before a run is an estimate from prices written in the code.
 - The iCloud File Browser lists nothing.
 - Folders with an unclear theme always need the user (phase 3).

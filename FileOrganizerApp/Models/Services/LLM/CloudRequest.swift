@@ -14,6 +14,7 @@ struct LLMServiceError: LocalizedError, Equatable {
 
     let message: String
     let kind: Kind
+    var statusCode: Int? = nil
     var errorDescription: String? { message }
 
     /// `error` is the "error" object of the answer. OpenAI and Anthropic both send one.
@@ -29,7 +30,7 @@ struct LLMServiceError: LocalizedError, Equatable {
         case 408, 429, 500...599: kind = .temporary
         default: kind = .other
         }
-        return LLMServiceError(message: "\(service) request failed (HTTP \(statusCode))" + (message.map { ": \($0)" } ?? ""), kind: kind)
+        return LLMServiceError(message: "\(service) request failed (HTTP \(statusCode))" + (message.map { ": \($0)" } ?? ""), kind: kind, statusCode: statusCode)
     }
 }
 

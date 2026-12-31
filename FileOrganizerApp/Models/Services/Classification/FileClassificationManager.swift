@@ -24,6 +24,9 @@ class FileClassificationManager {
     /// Use rules when the LLM fails. The app turns this off; evaluation and tests use it.
     var useFallbackOnFailure: Bool = true
 
+    /// Always under the review thresholds.
+    private static let confidenceForOrders = 0.4
+
     // MARK: - Initialization
     
     init(
@@ -67,10 +70,17 @@ class FileClassificationManager {
         return result
     }
 
-    /// The result for a file that is not sent, because the service stopped answering earlier in the run.
-    func resultWithoutAsking(for metadata: FileMetadata, because message: String) -> ClassificationResult {
-        savedResult(for: metadata)
-            ?? Self.unplaced("Not sent to the AI, which stopped answering: \(message)", failure: .init(message: message, endsRun: true))
+    /// The result for a file that is not sent. `reason` says why.
+    func resultWithoutAsking(for metadata: FileMetadata, because reason: String) -> ClassificationResult {
+        savedResult(for: metadata) ?? Self.unplaced(reason, failure: .init(message: reason, endsRun: true))
+    }
+
+    /// Length of the prompts for `files` together. Prompts are much alike, so a few stand for the rest.
+    func promptCharacters(for files: [FileMetadata]) -> Int {
+        let sample = files.prefix(20)
+        guard !sample.isEmpty else { return 0 }
+        let length = sample.reduce(0) { $0 + promptBuilder.buildPrompt(metadata: $1, preCategory: nil).count }
+        return length * files.count / sample.count
     }
 
     /// Nil when the service did answer and only the answer was bad.
@@ -115,6 +125,7 @@ class FileClassificationManager {
             }
         } catch {
             llmProblem = Self.shortReason(for: error)
+            ErrorLog.shared.record("Asking the AI", error)
             serviceFailure = Self.serviceFailure(for: error)
             // Provide more helpful error messages
             if let nsError = error as NSError? {
@@ -255,7 +266,14 @@ class FileClassificationManager {
             throw ClassificationError.parseError("Validation failed for result: \(normalized)")
         }
 
-        return normalized
+        guard UntrustedText.givesOrders(metadata) else { return normalized }
+        return ClassificationResult(
+            category: normalized.category, subfolder: normalized.subfolder,
+            confidence: min(normalized.confidence, Self.confidenceForOrders),
+            reasoning: "Check this one: the file reads as if it gives orders to an AI"
+                + (normalized.reasoning.map { "; \($0)" } ?? ""),
+            method: normalized.method
+        )
     }
     
     /// Parse LLM response with robust error handling

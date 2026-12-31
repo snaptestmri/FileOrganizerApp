@@ -14,6 +14,9 @@ class AnthropicLLMService: LLMService {
     /// Retirement dates: https://platform.claude.com/docs/en/about-claude/model-deprecations
     static let defaultModel = "claude-sonnet-5-6"
 
+    /// Checked 2026-12-31 on https://platform.claude.com/docs/en/about-claude/pricing
+    static let price = TokenPrice(input: 2, output: 10)
+
     private let apiKey: String
     private let model: String
     private let maxTokens: Int

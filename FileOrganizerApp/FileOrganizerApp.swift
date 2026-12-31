@@ -42,6 +42,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.removeObject(forKey: "classification_mode")
+        ErrorLog.shared.keep(in: ErrorLog.defaultFolder)
+        APIKeyStore.shared.moveOldKeys()
 
         #if DEBUG
         print("🚀 App launched")

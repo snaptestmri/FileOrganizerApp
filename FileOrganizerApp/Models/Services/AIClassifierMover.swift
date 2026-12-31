@@ -322,6 +322,10 @@ class AIClassifierMover {
     private(set) var folderPlan = FolderPlan()
     /// Why the last `classifyAll` stopped asking the AI before the end. Nil when it asked about everything.
     private(set) var stoppedAsking: String?
+    /// Asked before anything is sent, with everything the AI would be asked about. False sends nothing.
+    var confirmSending: (([FileMetadata]) async -> Bool)?
+    /// Why the rest of the current `classifyAll` is not sent. Nil while it is.
+    private var notSending: String?
     /// Items in a row without any answer after which the service counts as down.
     private static let failuresBeforeStopping = 5
 
@@ -406,15 +410,31 @@ class AIClassifierMover {
         let totalFiles = fileMetadata.count + folderPlan.bundles.count
         var processed = 0
 
+        let toSend = folderPlan.bundles
+            .filter { asksAI(about: $0, known: knownFolders[$0.members.map(\.path)]) }.map(Self.metadata(for:))
+            + fileMetadata.map(\.1).filter { classificationManager.savedAnswer(for: $0) == nil }
         stoppedAsking = nil
+        notSending = nil
+        if !toSend.isEmpty, let confirmSending, await !confirmSending(toSend) {
+            // Without earlier answers there is nothing to show. With them, the new items wait for "Ask Again".
+            if known.isEmpty { throw CancellationError() }
+            notSending = "Not sent to the AI, because you chose not to"
+        }
+        try Task.checkCancellation()
+
+        func stop(_ message: String) {
+            stoppedAsking = message
+            notSending = "Not sent to the AI, which stopped answering: \(message)"
+            ErrorLog.shared.record("Asking the AI", "stopped before the end of the run")
+        }
         var failuresInARow = 0
         /// Asking on after the service refused, or went quiet, only costs time and money.
         func check(_ results: [ClassificationResult]) {
             let failures = results.compactMap(\.serviceFailure)
-            if let refusal = failures.first(where: \.endsRun) { stoppedAsking = refusal.message; return }
+            if let refusal = failures.first(where: \.endsRun) { return stop(refusal.message) }
             if results.contains(where: { $0.serviceFailure == nil && $0.method != .user }) { failuresInARow = 0; return }
             failuresInARow += failures.count
-            if failuresInARow >= Self.failuresBeforeStopping { stoppedAsking = failures.last?.message }
+            if failuresInARow >= Self.failuresBeforeStopping { stop(failures.last?.message ?? "no answer") }
         }
 
         for bundle in folderPlan.bundles {
@@ -423,7 +443,7 @@ class AIClassifierMover {
             let item = await entry(for: bundle, known: known)
             // Stopped requests come back as failures, not as errors. They must not become a dry run.
             try Task.checkCancellation()
-            if known == nil, stoppedAsking == nil { check([item.classification]) }
+            if known == nil, notSending == nil { check([item.classification]) }
             all.append(item)
             processed += 1
             progressCallback(processed, totalFiles, item.fileName, item.relativePath)
@@ -436,8 +456,8 @@ class AIClassifierMover {
             let batchEnd = min(batchStart + batchSize, fileMetadata.count)
             let batch = Array(fileMetadata[batchStart..<batchEnd])
             let classifications: [ClassificationResult]
-            if let stoppedAsking {
-                classifications = batch.map { classificationManager.resultWithoutAsking(for: $0.1, because: stoppedAsking) }
+            if let notSending {
+                classifications = batch.map { classificationManager.resultWithoutAsking(for: $0.1, because: notSending) }
             } else {
                 classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
                 check(classifications)
@@ -562,11 +582,23 @@ class AIClassifierMover {
     }
 
     /// A whole folder is classified once, from its name and a list of what is in it.
-    private func entry(for bundle: FolderBundle, known: PlannedMove?) async -> PlannedMove {
+    private static func metadata(for bundle: FolderBundle) -> FileMetadata {
         let title = bundle.wrapper ?? bundle.members[0].name
         let inside = bundle.members.flatMap { $0.files.map(\.lastPathComponent) + $0.otherNames + $0.folders.map(\.name) }
         let preview = "Folder about \(bundle.theme.themes.joined(separator: ", ")). Contains: \(inside.joined(separator: ", "))"
-        let metadata = FileMetadata.folder(named: title, preview: String(preview.prefix(500)), intent: bundle.intent)
+        return FileMetadata.folder(named: title, preview: String(preview.prefix(500)), intent: bundle.intent)
+    }
+
+    /// Whether `entry(for:known:)` would ask the AI: no choice, earlier answer or saved answer covers the folder.
+    private func asksAI(about bundle: FolderBundle, known: PlannedMove?) -> Bool {
+        if let category = bundle.decision?.category, let subfolder = bundle.decision?.subfolder,
+           ClassificationSchema.allows(category: category, subfolder: subfolder) { return false }
+        if let known, known.classification.method != .user { return false }
+        return classificationManager.savedAnswer(for: Self.metadata(for: bundle)) == nil
+    }
+
+    private func entry(for bundle: FolderBundle, known: PlannedMove?) async -> PlannedMove {
+        let metadata = Self.metadata(for: bundle)
 
         let classification: ClassificationResult
         if let category = bundle.decision?.category, let subfolder = bundle.decision?.subfolder,
@@ -575,8 +607,8 @@ class AIClassifierMover {
                                                   reasoning: "you chose this folder", method: .user)
         } else if let known, known.classification.method != .user {
             classification = known.classification
-        } else if let stoppedAsking {
-            classification = classificationManager.resultWithoutAsking(for: metadata, because: stoppedAsking)
+        } else if let notSending {
+            classification = classificationManager.resultWithoutAsking(for: metadata, because: notSending)
         } else {
             classification = await classificationManager.classifyFile(metadata)
         }
@@ -745,6 +777,7 @@ class AIClassifierMover {
                 guard log.allows(record) else {
                     errors += 1
                     print("Not moved, because it would leave the folder: \(item.fileName)")
+                    ErrorLog.shared.record("Moving an item", "its category folder leads outside the organized folder")
                     continue
                 }
                 let activeJournal = try journal ?? MoveJournal(for: log, in: sourceFolder)
@@ -763,6 +796,7 @@ class AIClassifierMover {
                     // Don't leave behind a folder made for a file that never arrived.
                     FileScanning.removeEmptyFolders(from: item.targetFolder, upTo: sourceFolder)
                     print("Error moving file \(item.fileName): \(error.localizedDescription)")
+                    ErrorLog.shared.record("Moving an item", error)
                 }
             }
         }
@@ -823,6 +857,7 @@ class AIClassifierMover {
                 FileScanning.removeEmptyFolders(from: current.deletingLastPathComponent(), upTo: URL(fileURLWithPath: log.sourceFolder))
             } catch {
                 skip(.failed(error.localizedDescription))
+                ErrorLog.shared.record("Undoing a move", error)
             }
         }
 
