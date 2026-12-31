@@ -27,8 +27,7 @@ class AnthropicLLMService: LLMService {
     }
 
     func generateCompletion(prompt: String) async throws -> String {
-        let (data, response) = try await URLSession.shared.data(for: makeRequest(prompt: prompt))
-        return try Self.text(from: data, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+        try await CloudRequest.send(makeRequest(prompt: prompt), read: Self.text)
     }
 
     func makeRequest(prompt: String) throws -> URLRequest {
@@ -56,24 +55,23 @@ class AnthropicLLMService: LLMService {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 
         guard (200...299).contains(statusCode) else {
-            let message = (json?["error"] as? [String: Any])?["message"] as? String
-            throw error(1, "Claude request failed (HTTP \(statusCode))" + (message.map { ": \($0)" } ?? ""))
+            throw LLMServiceError.http(statusCode, service: "Claude", error: json?["error"] as? [String: Any])
         }
 
         switch json?["stop_reason"] as? String {
-        case "refusal": throw error(3, "Claude declined to answer")
-        case "max_tokens": throw error(4, "Claude's answer was cut off")
+        case "refusal": throw unusable("Claude declined to answer")
+        case "max_tokens": throw unusable("Claude's answer was cut off")
         default: break
         }
 
         // Thinking blocks can come before the text.
         let blocks = json?["content"] as? [[String: Any]] ?? []
         let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
-        guard !text.isEmpty else { throw error(2, "Claude's answer had no text") }
+        guard !text.isEmpty else { throw unusable("Claude's answer had no text") }
         return text
     }
 
-    private static func error(_ code: Int, _ message: String) -> NSError {
-        NSError(domain: "AnthropicLLMService", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+    private static func unusable(_ message: String) -> LLMServiceError {
+        LLMServiceError(message: message, kind: .unusableAnswer)
     }
 }

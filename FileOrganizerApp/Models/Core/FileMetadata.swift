@@ -220,39 +220,15 @@ struct FileMetadata: Codable {
         return (author, keywords, whereFrom)
     }
     
-    /// Get "where from" from extended attributes (com.apple.metadata:kMDItemWhereFroms)
+    /// Get "where from" from extended attributes, which hold a property list: a list of addresses.
     private static func getWhereFromFromExtendedAttributes(url: URL) -> String? {
-        // Try to get from extended attributes using xattr
-        // This is a fallback if MDItem doesn't have the information
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-        process.arguments = ["-p", "com.apple.metadata:kMDItemWhereFroms", url.path]
-        
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe  // Suppress error messages to stderr
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            
-            // Only process output if command succeeded (status 0)
-            // Non-zero status means attribute doesn't exist, which is normal
-            if process.terminationStatus == 0 {
-                let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-                if let string = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !string.isEmpty {
-                    // Parse plist format if needed
-                    return string
-                }
-            }
-            // If terminationStatus != 0, attribute doesn't exist - this is normal, not an error
-        } catch {
-            // Silently fail - this is a fallback method
-        }
-        
-        return nil
+        let name = "com.apple.metadata:kMDItemWhereFroms"
+        let size = getxattr(url.path, name, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let read = data.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, size, 0, 0) }
+        guard read == size, let list = try? PropertyListSerialization.propertyList(from: data, format: nil) else { return nil }
+        return (list as? [String])?.first { !$0.isEmpty }
     }
     
     // MARK: - Personal Domain Signal Detection
@@ -456,18 +432,29 @@ struct FileMetadata: Codable {
         return ContentPreviewResult(text: nil, hasText: false)
     }
 
+    /// Far more than a preview needs, but little enough to read at once.
+    private static let textBytesRead = 1 << 16
+
+    /// Reads only the start of the file, which can be a log of many gigabytes.
     private static func readTextPreview(from url: URL, maxLength: Int) -> String? {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let encodings: [String.Encoding] = [.utf8, .utf16, .macOSRoman, .isoLatin1]
-        for encoding in encodings {
-            if let text = String(data: data, encoding: encoding) {
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    return String(trimmed.prefix(maxLength))
-                }
-            }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: textBytesRead), !data.isEmpty,
+              let text = decodeText(data, isCut: data.count == textBytesRead)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return String(text.prefix(maxLength))
+    }
+
+    /// `isCut` says that the data may end in the middle of a character.
+    private static func decodeText(_ data: Data, isCut: Bool) -> String? {
+        for dropped in 0...(isCut ? 3 : 0) {
+            if let text = String(data: data.dropLast(dropped), encoding: .utf8) { return text }
         }
-        return nil
+        // Almost any bytes can be read as UTF-16, so it counts only with its marker at the start.
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data.dropLast(data.count % 2), encoding: .utf16)
+        }
+        return String(data: data, encoding: .macOSRoman) ?? String(data: data, encoding: .isoLatin1)
     }
 
     /// Spotlight text index — helps image-only or scanned PDFs where PDFKit returns no text.
@@ -507,80 +494,44 @@ struct FileMetadata: Codable {
         #endif
     }
     
-    /// Extract text from Word document (.docx)
+    /// How much of a Word document's XML is looked at. The text wanted is near its start.
+    private static let wordBytesRead = 4 << 20
+
+    /// Extract text from Word document (.docx), a ZIP archive with the text in word/document.xml.
+    /// Only that part is unpacked, in memory and up to a limit: a small archive can hold gigabytes.
     private static func extractTextFromWordDocument(url: URL, maxLength: Int) -> String? {
-        // Word documents (.docx) are ZIP archives containing XML
-        // Extract text from word/document.xml
-        
-        let fileManager = FileManager.default
-        let tempDir = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        
-        // Create temp directory
-        guard (try? fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)) != nil else {
-            return nil
-        }
-        
-        defer {
-            // Clean up temp directory
-            try? fileManager.removeItem(at: tempDir)
-        }
-        
-        // Unzip the .docx file
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-q", "-o", url.path, "-d", tempDir.path]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            
-            guard process.terminationStatus == 0 else {
-                return nil
-            }
-            
-            // Read word/document.xml
-            let documentXML = tempDir.appendingPathComponent("word/document.xml")
-            guard fileManager.fileExists(atPath: documentXML.path),
-                  let xmlData = try? Data(contentsOf: documentXML),
-                  let xmlString = String(data: xmlData, encoding: .utf8) else {
-                return nil
-            }
-            
-            // Extract text from XML (simple regex-based extraction)
-            // Look for <w:t> tags which contain text in .docx
-            var extractedText = ""
-            let pattern = "<w:t[^>]*>([^<]+)</w:t>"
-            
-            if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-                let range = NSRange(xmlString.startIndex..<xmlString.endIndex, in: xmlString)
-                let matches = regex.matches(in: xmlString, options: [], range: range)
-                
-                for match in matches {
-                    if match.numberOfRanges > 1,
-                       let textRange = Range(match.range(at: 1), in: xmlString) {
-                        let text = String(xmlString[textRange])
-                        extractedText += text + " "
-                        
-                        if extractedText.count >= maxLength {
-                            break
-                        }
-                    }
-                }
-            }
-            
-            // Also try to decode XML entities
-            extractedText = extractedText
-                .replacingOccurrences(of: "&amp;", with: "&")
-                .replacingOccurrences(of: "&lt;", with: "<")
-                .replacingOccurrences(of: "&gt;", with: ">")
-                .replacingOccurrences(of: "&quot;", with: "\"")
-                .replacingOccurrences(of: "&apos;", with: "'")
-            
-            return extractedText.isEmpty ? nil : String(extractedText.prefix(maxLength))
-            
-        } catch {
-            return nil
+        process.arguments = ["-p", url.path, "word/document.xml"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice   // it must not wait for a password
+        guard (try? process.run()) != nil else { return nil }
+
+        var xml = Data()
+        while xml.count < wordBytesRead,
+              let part = try? output.fileHandleForReading.read(upToCount: wordBytesRead - xml.count), !part.isEmpty {
+            xml.append(part)
         }
+        // Ends unzip when there was more.
+        try? output.fileHandleForReading.close()
+        process.terminate()
+        process.waitUntilExit()
+
+        // Text is in <w:t> tags. The end may be cut inside a character, so bad bytes are replaced, not refused.
+        let xmlString = String(decoding: xml, as: UTF8.self)
+        guard let regex = try? NSRegularExpression(pattern: "<w:t(?: [^>]*)?>([^<]+)</w:t>") else { return nil }
+        var text = ""
+        regex.enumerateMatches(in: xmlString, range: NSRange(xmlString.startIndex..., in: xmlString)) { match, _, stop in
+            guard let match, let range = Range(match.range(at: 1), in: xmlString) else { return }
+            text += xmlString[range] + " "
+            if text.count >= maxLength { stop.pointee = true }
+        }
+        for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        return text.isEmpty ? nil : String(text.prefix(maxLength))
     }
     
     /// Convert to JSON for LLM API

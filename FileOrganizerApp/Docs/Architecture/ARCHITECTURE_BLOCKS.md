@@ -155,7 +155,7 @@ classDiagram
 stateDiagram-v2
   [*] --> ChooseService
   ChooseService --> Classifying: Dry Run
-  ChooseService --> ChooseService: Undo Last Run
+  ChooseService --> ChooseService: Undo a listed run
   Classifying --> ChooseService: Stop
   Classifying --> [*]: Close
   Classifying --> Review: done

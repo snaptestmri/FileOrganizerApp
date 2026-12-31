@@ -37,10 +37,8 @@ struct AIClassificationView: View {
     @State private var activeMover: AIClassifierMover?
     @State private var lastLogURL: URL?
     @State private var undoSummary: String?
-    /// Log left by a run that stopped partway (for example, the app quit while moving files).
-    @State private var interruptedLogURL: URL?
-    /// Latest finished run in this folder that can still be undone, from this window or an earlier one.
-    @State private var earlierLogURL: URL?
+    /// Runs in this folder that can still be undone, newest first, from this window or an earlier one.
+    @State private var undoableRuns: [MoveLog.Run] = []
     @State private var runTask: Task<Void, Never>?
     @State private var isApplying = false
     /// Nil until the first check is done.
@@ -191,6 +189,18 @@ struct AIClassificationView: View {
                             .font(.caption)
                         }
                     }
+                    if unansweredCount > 0 {
+                        HStack(spacing: 8) {
+                            Text("The AI did not answer for \(unansweredCount) items.")
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                            Button("Ask Again", action: askAgain)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(isRunning)
+                                .help("Sends only these items to the AI. Your other answers are kept.")
+                        }
+                    }
                     if dryRun.reviewCount > 0 {
                         Text("\(dryRun.reviewCount) items need review. They stay where they are until you answer in the Correct Folder column.")
                             .font(.caption)
@@ -206,28 +216,12 @@ struct AIClassificationView: View {
                 .cornerRadius(12)
             }
 
-            if !isRunning && !awaitingConfirmation, let interruptedLogURL {
-                HStack {
-                    Text("An earlier run in this folder was interrupted. You can put the files it moved back.")
-                        .font(.caption)
-                    Spacer()
-                    Button("Undo Interrupted Run") { undo(logAt: interruptedLogURL) }
-                        .buttonStyle(.bordered)
-                }
-                .padding()
-                .background(Color.orange.opacity(0.1))
-                .cornerRadius(12)
-            } else if !isRunning && !awaitingConfirmation && !showResults, let earlierLogURL {
-                HStack {
-                    Text("The last run in this folder can still be undone.")
-                        .font(.caption)
-                    Spacer()
-                    Button("Undo Last Run") { undo(logAt: earlierLogURL) }
-                        .buttonStyle(.bordered)
-                }
-                .padding()
-                .background(Color.secondary.opacity(0.1))
-                .cornerRadius(12)
+            if !isRunning && !awaitingConfirmation && !listedRuns.isEmpty { undoList }
+
+            if !isRunning && !awaitingConfirmation && !showResults, let undoSummary {
+                Text(undoSummary)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
 
             // Activities Log
@@ -400,7 +394,7 @@ struct AIClassificationView: View {
         }
         .onAppear {
             updateClassificationManager()
-            refreshUndoableLogs()
+            refreshUndoableRuns()
         }
         .task { await chooseService() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -414,6 +408,45 @@ struct AIClassificationView: View {
         .interactiveDismissDisabled(isApplying)
     }
     
+    /// The results show the button for the run that just finished, so there only interrupted runs are listed.
+    private var listedRuns: [MoveLog.Run] {
+        showResults ? undoableRuns.filter { $0.wasInterrupted && $0.url.lastPathComponent != lastLogURL?.lastPathComponent } : undoableRuns
+    }
+
+    private var undoList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Runs You Can Undo")
+                .font(.headline)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(listedRuns) { run in
+                        let title = run.date.formatted(date: .abbreviated, time: .shortened)
+                        let items = "\(run.itemCount) \(run.itemCount == 1 ? "item" : "items")"
+                        HStack {
+                            Text("\(title) · \(items)")
+                                .font(.caption)
+                            if run.wasInterrupted {
+                                Text("Interrupted")
+                                    .font(.caption)
+                                    .foregroundColor(.orange)
+                                    .help("The app quit while this run was moving files. You can put back the ones it moved.")
+                            }
+                            Spacer()
+                            Button("Undo") { undo(logAt: run.url) }
+                                .controlSize(.small)
+                                .help("Puts these items back where they were before the run.")
+                                .accessibilityLabel("Undo the run of \(title), \(items)")
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: min(CGFloat(listedRuns.count) * 28, 112))
+        }
+        .padding()
+        .background(Color.secondary.opacity(0.1))
+        .cornerRadius(12)
+    }
+
     enum ServiceType {
         case ollama
         case openai
@@ -598,6 +631,8 @@ struct AIClassificationView: View {
             addActivity("No profile — set name in Settings for subject-aware paths", type: .warning)
         }
 
+        if let problem = profileStore.problem { addActivity(problem, type: .warning) }
+
         plannedMoves = []
         dryRun = nil
         classifiedFiles = []
@@ -647,6 +682,7 @@ struct AIClassificationView: View {
                     self.classifiedFiles = files
                     self.dryRun = report
                     self.awaitingConfirmation = true
+                    self.reportStop(of: mover)
                     self.addActivity("Dry run ready: \(report.moveSummary) would move. Review, export, or confirm.", type: .success)
                     if report.reviewCount > 0 {
                         self.addActivity("\(report.reviewCount) items need review: the folder, person or region is not certain, so they stay put until you check them.", type: .warning)
@@ -758,11 +794,29 @@ struct AIClassificationView: View {
             showError(message: "Could not save your choice: \(error.localizedDescription)")
             return
         }
+        addActivity("\(row.fileName): \(choice.title.lowercased())", type: .info)
+        planAgain(with: mover, keeping: classifiedFiles)
+    }
+
+    private var unansweredCount: Int { classifiedFiles.filter(\.isUnanswered).count }
+
+    /// Ask about the items no service answered for, and only those.
+    private func askAgain() {
+        guard let mover = activeMover, !isRunning else { return }
+        addActivity("Asking again about \(unansweredCount) items", type: .info)
+        planAgain(with: mover, keeping: classifiedFiles.filter { !$0.isUnanswered })
+    }
+
+    private func reportStop(of mover: AIClassifierMover) {
+        guard let reason = mover.stoppedAsking else { return }
+        addActivity("The AI stopped answering, so the remaining items were not sent: \(reason)", type: .error)
+    }
+
+    /// Plan again without asking about the items in `known`.
+    private func planAgain(with mover: AIClassifierMover, keeping known: [PlannedMove]) {
         isRunning = true   // the plan on screen is out of date until this finishes, so it can't be applied
         canDismiss = false
         progress = 0
-        addActivity("\(row.fileName): \(choice.title.lowercased())", type: .info)
-        let known = classifiedFiles
         runTask = Task {
             do {
                 let files = try await mover.classifyAll(
@@ -779,6 +833,7 @@ struct AIClassificationView: View {
                 )
                 await MainActor.run {
                     self.classifiedFiles = files
+                    self.reportStop(of: mover)
                     self.rebuildPlan()
                     self.awaitingConfirmation = true
                     self.isRunning = false
@@ -807,6 +862,7 @@ struct AIClassificationView: View {
             profileStore.ruleOutPerson(name)
             addActivity("Won't ask about \(name) again", type: .info)
         }
+        if let problem = profileStore.problem { showError(message: problem) }
         classifiedFiles = mover.updatingPeople(in: classifiedFiles, profile: profileStore.profile,
                                                knownPeople: profileStore.knownPeople)
         rebuildPlan()
@@ -845,10 +901,9 @@ struct AIClassificationView: View {
         addActivity("Cancelled. \(count) planned moves discarded; no files were moved.", type: .warning)
     }
 
-    private func refreshUndoableLogs() {
+    private func refreshUndoableRuns() {
         let folder = URL(fileURLWithPath: folderPath)
-        interruptedLogURL = MoveLog.interrupted(in: folder)
-        earlierLogURL = MoveLog.latest(in: folder)
+        undoableRuns = MoveLog.runs(in: folder)
     }
 
     /// "name → folder (85%, llm): why". The same reason is in the dry-run table and its CSV.
@@ -863,19 +918,18 @@ struct AIClassificationView: View {
         guard let logURL = lastLogURL else { return }
         undo(logAt: logURL)
         // The button remains for a retry while something can still be put back.
-        lastLogURL = MoveLog.canUndo(logURL) ? logURL : nil
+        if !undoableRuns.contains(where: { $0.url.lastPathComponent == logURL.lastPathComponent }) { lastLogURL = nil }
     }
 
     private func undo(logAt logURL: URL) {
         do {
             let undo = try AIClassifierMover.undo(logAt: logURL)
-            var parts = ["Restored \(undo.restored) items to their original location."]
-            if undo.conflicts > 0 { parts.append("\(undo.conflicts) left in place because the original name is now taken.") }
-            if undo.missing > 0 { parts.append("\(undo.missing) were no longer in their organised folder.") }
-            if undo.errors > 0 { parts.append("\(undo.errors) could not be moved back.") }
-            undoSummary = parts.joined(separator: " ")
-            addActivity(undoSummary ?? "", type: undo.errors > 0 ? .warning : .success)
-            refreshUndoableLogs()
+            var summary = "Restored \(undo.restored) \(undo.restored == 1 ? "item" : "items") to their original location."
+            if !undo.skipped.isEmpty { summary += " \(undo.skipped.count) could not go back; Activities names each one." }
+            undoSummary = summary
+            addActivity(summary, type: undo.skipped.isEmpty ? .success : .warning)
+            for item in undo.skipped { addActivity(item.message, type: .warning) }
+            refreshUndoableRuns()
         } catch {
             showError(message: "Undo failed: \(error.localizedDescription)")
         }

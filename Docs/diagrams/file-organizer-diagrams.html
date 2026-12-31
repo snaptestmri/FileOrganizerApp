@@ -394,7 +394,7 @@ flowchart LR
   FS --> P{Folder chosen?}
   P -->|no| ERR[Run button disabled]
   P -->|yes| AIV[Choose a service]
-  AIV -->|Undo Last Run| UNDO
+  AIV -->|Undo a listed run| UNDO
   AIV -->|Dry Run| AV{Service available?}
   AV -->|no| MSG[Says what to set up]
   AV -->|yes| RV["Will Move · Needs Review<br/>Won't Move · All Files"]
@@ -432,7 +432,7 @@ flowchart TD
 </pre></div>
       <div class="notes">
         <div><b>Held items do not move.</b> Low confidence, a failed answer, a new person’s name, a region found only in the text, or a folder with an unclear theme stays under Needs Review.</div>
-        <div><b>Crash safe.</b> The log entry is written before each move. If the app quits, the next run in that folder offers <b>Undo Interrupted Run</b>. A finished run can be undone later with <b>Undo Last Run</b>.</div>
+        <div><b>Crash safe.</b> The log entry is written before each move. If the app quits, opening that folder again lists the run as interrupted. Finished runs are listed there too, under <b>Runs You Can Undo</b>.</div>
       </div>
       <span class="src">Models/Services/AIClassifierMover.swift · classifyAll, buildPlan, applyMoves, undo(logAt:)</span>
     </section>

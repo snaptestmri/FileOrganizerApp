@@ -162,16 +162,22 @@ The AI must answer with JSON containing `category`, `subfolder`, `confidence` an
 | Problem | What happens |
 |---|---|
 | Service not available, or Ollama model not installed, at the start | A message says what to set up. Nothing runs |
-| Request fails, times out, or the key is wrong | The file is held for review with the reason |
+| Request fails or times out | The file is held for review with the reason. OpenAI and Anthropic are tried up to 3 times when busy (`CloudRequest`) |
+| The key, account or model is refused, or at least 5 items in a row get no answer | The rest are not sent. They are held for review, and **Ask Again** sends only the unanswered ones |
+| The profile or known people cannot be read | The user is told. The next save keeps the old file as `….damaged-<time>.json` |
+| The profile cannot be saved | Settings shows why instead of "Saved" |
 | Answer cannot be read, or names an unknown folder | Same |
 | Ollama timeout | Up to 2 retries first |
 | Folder cannot be read | Left in place |
 | Same name at the destination | Renamed with the time, plus a number if several clash, or skipped if the content is identical. Folders are never merged |
 | File gone, or folder changed, since the dry run | Skipped |
-| The app quits while moving | The next run in that folder offers **Undo Interrupted Run** |
-| The window was closed after a run | Opening that folder again offers **Undo Last Run**, newest run first |
+| The app quits while moving | Opening that folder again lists the run under **Runs You Can Undo**, marked Interrupted |
+| The window was closed after a run | Opening that folder again shows **Runs You Can Undo**: every run with items that can still go back, newest first, with its date and number of items |
+| An older run is undone before a later one | Items the later run put in the same place are left alone. The user is told to undo that run first |
 | The organized folder was renamed or moved | Undo still works: the log's paths follow the folder |
-| An item is not where the run put it | It stays in the log, so undo can be tried again |
+| An item is not where the run put it | It stays in the log, so undo can be tried again. Activities names each item that did not go back, and why |
+| A move log names a place outside the organized folder, or a system folder | Undo skips that entry. A downloaded folder can bring its own log, so logs are not trusted |
+| A category folder is a link to somewhere else | Files are not moved through it, because undo could not bring them back. They count as errors |
 | No log can be written | Nothing moves |
 
 ---
@@ -202,7 +208,7 @@ The prompt is the same for every service. For each file it contains:
 |---|---|
 | Name, type, size, modified date, parent folder name, folder depth | The whole file, the full path |
 | Up to 5 names of files in the same folder | |
-| Up to 500 characters of text from text, PDF and Word files | |
+| Up to 500 characters of text from text, PDF and Word files. Only the start of a text file (64 KB) or Word document (4 MB of XML) is read | |
 | Keywords and Finder tags | The document's author |
 | The web site it was downloaded from, such as `irs.gov` | The full address, which can hold private tokens; mail senders |
 | The user's name, aliases and default region | Employers and the rest of the profile |

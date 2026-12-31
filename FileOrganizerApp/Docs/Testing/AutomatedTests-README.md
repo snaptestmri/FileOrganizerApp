@@ -20,7 +20,11 @@ Tests use stub services and temporary folders. No test moves files outside them.
 | `OpenAILLMServiceTests` | The request to OpenAI and its errors |
 | `KeywordHintTests` | Keywords match whole words; a rule never files on its own |
 | `UndoLaterTests` | Undo after closing, renaming, or missing files |
-| `ProfileStoreTests` | Where the profile is kept, and moving old files there |
+| `UndoListTests` | The list of runs that can be undone, their order, and naming items that did not go back |
+| `UndoSafetyTests` | Move logs that point outside the organized folder |
+| `ServiceFailureTests` | Stopping when the AI does not answer, asking again, retries |
+| `ReadingLimitsTests` | Time, memory and disk used to read files; text encodings |
+| `ProfileStoreTests` | Where the profile is kept, moving old files there, damaged files |
 | `MoveReviewAndUndoTests` | Nothing moves before confirming; the log; undo; interrupted runs |
 | `DryRunTests` | Rows, counts and CSV |
 | **Folders** | |

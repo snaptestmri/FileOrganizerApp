@@ -26,8 +26,7 @@ class OpenAILLMService: LLMService {
     }
 
     func generateCompletion(prompt: String) async throws -> String {
-        let (data, response) = try await URLSession.shared.data(for: makeRequest(prompt: prompt))
-        return try Self.text(from: data, statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+        try await CloudRequest.send(makeRequest(prompt: prompt), read: Self.text)
     }
 
     func makeRequest(prompt: String) throws -> URLRequest {
@@ -54,25 +53,24 @@ class OpenAILLMService: LLMService {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 
         guard (200...299).contains(statusCode) else {
-            let message = (json?["error"] as? [String: Any])?["message"] as? String
-            throw error(1, "OpenAI request failed (HTTP \(statusCode))" + (message.map { ": \($0)" } ?? ""))
+            throw LLMServiceError.http(statusCode, service: "OpenAI", error: json?["error"] as? [String: Any])
         }
 
         let choice = (json?["choices"] as? [[String: Any]])?.first
         let message = choice?["message"] as? [String: Any]
-        if let refusal = message?["refusal"] as? String, !refusal.isEmpty { throw error(3, "OpenAI declined to answer") }
+        if let refusal = message?["refusal"] as? String, !refusal.isEmpty { throw unusable("OpenAI declined to answer") }
         switch choice?["finish_reason"] as? String {
-        case "content_filter": throw error(3, "OpenAI declined to answer")
-        case "length": throw error(4, "OpenAI's answer was cut off")
+        case "content_filter": throw unusable("OpenAI declined to answer")
+        case "length": throw unusable("OpenAI's answer was cut off")
         default: break
         }
         guard let text = message?["content"] as? String, !text.isEmpty else {
-            throw error(2, "OpenAI's answer had no text")
+            throw unusable("OpenAI's answer had no text")
         }
         return text
     }
 
-    private static func error(_ code: Int, _ message: String) -> NSError {
-        NSError(domain: "OpenAILLMService", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+    private static func unusable(_ message: String) -> LLMServiceError {
+        LLMServiceError(message: message, kind: .unusableAnswer)
     }
 }

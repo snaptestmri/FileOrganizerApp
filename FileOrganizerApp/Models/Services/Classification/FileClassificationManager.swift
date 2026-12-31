@@ -45,11 +45,10 @@ class FileClassificationManager {
     /// The user's saved answer for this file, if there is one.
     func savedAnswer(for metadata: FileMetadata) -> ClassificationLabel? { promptBuilder.pastAnswers.answer(for: metadata) }
 
-    /// Classify a file using LLM with fallback to rule-based classification
-    func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
-        // The user already said where this file goes.
-        if let label = promptBuilder.pastAnswers.answer(for: metadata) {
-            return ClassificationResult(
+    /// The result for a file the user already filed. Nil when the AI has to be asked.
+    private func savedResult(for metadata: FileMetadata) -> ClassificationResult? {
+        savedAnswer(for: metadata).map { label in
+            ClassificationResult(
                 category: label.correctCategory,
                 subfolder: label.correctSubfolder,
                 confidence: 1.0,
@@ -57,9 +56,38 @@ class FileClassificationManager {
                 method: .user
             )
         }
+    }
+
+    /// A placeholder the user has to check.
+    private static func unplaced(_ reason: String, failure: ClassificationResult.ServiceFailure? = nil) -> ClassificationResult {
+        var result = ClassificationResult(category: "Personal", subfolder: "General",
+                                          confidence: 0,   // held for review
+                                          reasoning: reason, method: .fallback)
+        result.serviceFailure = failure
+        return result
+    }
+
+    /// The result for a file that is not sent, because the service stopped answering earlier in the run.
+    func resultWithoutAsking(for metadata: FileMetadata, because message: String) -> ClassificationResult {
+        savedResult(for: metadata)
+            ?? Self.unplaced("Not sent to the AI, which stopped answering: \(message)", failure: .init(message: message, endsRun: true))
+    }
+
+    /// Nil when the service did answer and only the answer was bad.
+    private static func serviceFailure(for error: Error) -> ClassificationResult.ServiceFailure? {
+        if error is ClassificationError { return nil }
+        let kind = (error as? LLMServiceError)?.kind
+        return kind == .unusableAnswer ? nil : .init(message: error.localizedDescription, endsRun: kind == .rejected)
+    }
+
+    /// Classify a file using LLM with fallback to rule-based classification
+    func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
+        // The user already said where this file goes.
+        if let saved = savedResult(for: metadata) { return saved }
 
         let startTime = Date()
         var llmProblem: String?
+        var serviceFailure: ClassificationResult.ServiceFailure?
         var classificationMethod: ClassificationMethod = .llm
         var result: ClassificationResult?
         
@@ -87,6 +115,7 @@ class FileClassificationManager {
             }
         } catch {
             llmProblem = Self.shortReason(for: error)
+            serviceFailure = Self.serviceFailure(for: error)
             // Provide more helpful error messages
             if let nsError = error as NSError? {
                 if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorTimedOut {
@@ -138,14 +167,7 @@ class FileClassificationManager {
         
         // No answer and no rules: a placeholder the user has to check
         guard let finalResult = result else {
-            let defaultResult = ClassificationResult(
-                category: "Personal",
-                subfolder: "General",
-                confidence: 0,   // held for review
-                reasoning: llmProblem ?? "The AI could not place this file",
-                method: .fallback
-            )
-            return defaultResult
+            return Self.unplaced(llmProblem ?? "The AI could not place this file", failure: serviceFailure)
         }
         
         // Add classification method to result

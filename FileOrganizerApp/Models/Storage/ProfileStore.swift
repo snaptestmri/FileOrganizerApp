@@ -10,6 +10,10 @@ final class ProfileStore: ObservableObject {
 
     @Published var profile: UserProfile
     @Published var knownPeople: [KnownPerson] = []
+    /// What went wrong reading or saving, for the user. Nil when all is well.
+    @Published private(set) var problem: String?
+    /// Files that exist but could not be read. Saving sets them aside instead of replacing them.
+    private var damaged: Set<URL> = []
 
     /// Application Support, which no organizer run may touch.
     nonisolated static var defaultDirectory: URL { LabelStore.defaultURL.deletingLastPathComponent() }
@@ -55,32 +59,55 @@ final class ProfileStore: ObservableObject {
     }
 
     func load() {
-        let profileURL = storedFile(Self.profileFileName)
-        if let data = try? Data(contentsOf: profileURL),
-           let decoded = try? JSONDecoder().decode(UserProfile.self, from: data) {
+        damaged = []
+        if let decoded = read(UserProfile.self, from: storedFile(Self.profileFileName)) {
             profile = decoded
             profile.syncDerivedFields()
         }
-
-        let peopleURL = storedFile(Self.knownPeopleFileName)
-        if let data = try? Data(contentsOf: peopleURL),
-           let decoded = try? JSONDecoder().decode([KnownPerson].self, from: data) {
+        if let decoded = read([KnownPerson].self, from: storedFile(Self.knownPeopleFileName)) {
             knownPeople = decoded
+        }
+        problem = damaged.isEmpty ? nil
+            : "Could not read \(damaged.map(\.lastPathComponent).sorted().joined(separator: " and ")), so what it held is missing here. "
+                + "The next save keeps the old file under another name."
+    }
+
+    /// Nil when there is no such file yet, or when it cannot be read, which is remembered in `damaged`.
+    private func read<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do {
+            return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+        } catch {
+            damaged.insert(url)
+            return nil
         }
     }
 
-    func save() {
+    /// False when something could not be saved; `problem` then says why.
+    @discardableResult
+    func save() -> Bool {
         profile.syncDerivedFields()
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let profileURL = directory.appendingPathComponent(Self.profileFileName)
-        if let data = try? JSONEncoder().encode(profile) {
-            try? data.write(to: profileURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try write(profile, to: directory.appendingPathComponent(Self.profileFileName))
+            try write(knownPeople, to: directory.appendingPathComponent(Self.knownPeopleFileName))
+            problem = nil
+            return true
+        } catch {
+            problem = "Your profile could not be saved: \(error.localizedDescription)"
+            return false
         }
+    }
 
-        let peopleURL = directory.appendingPathComponent(Self.knownPeopleFileName)
-        if let data = try? JSONEncoder().encode(knownPeople) {
-            try? data.write(to: peopleURL, options: .atomic)
+    private func write<T: Encodable>(_ value: T, to url: URL) throws {
+        let data = try JSONEncoder().encode(value)
+        if damaged.contains(url) {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let name = "\(url.deletingPathExtension().lastPathComponent).damaged-\(stamp).json"
+            try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+            damaged.remove(url)
         }
+        try data.write(to: url, options: .atomic)
     }
 
     func addKnownPerson(displayName: String, matchTokens: String, relationship: String? = nil, region: String? = nil) {
