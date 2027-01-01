@@ -61,6 +61,15 @@ Loose files directly inside `Category/Subfolder/` are still checked on each run,
 
 ## 4. Deciding, level by level
 
+**In short:** folders are judged from the bottom up, then what moves is picked from the top down. The highest folder that holds together wins.
+
+For example, `Misc` holds two resumes, two invoices and a `Japan Trip` folder of Japan files:
+
+1. **Going up:** `Japan Trip` is judged first and has one theme. `Misc` is judged next and has different themes.
+2. **Going down:** `Misc` is opened. `Japan Trip` moves whole, and the resumes and invoices are sorted one by one.
+
+This check looks only at file and folder names. File contents matter later, when the AI chooses where each whole folder or loose file goes.
+
 ### 4.1 Going up: test each folder
 
 Visit folders deepest first. For each folder that is not a container, protected or already filed:
@@ -102,6 +111,8 @@ Downloads/                          container
 
 `Smith v Jones` goes to `Legal/Court Cases/Smith v Jones/`.
 
+`Old Desktop` is opened here because the user chose **Sort individually**, or by the LLM once phase 3 is built. The rules alone need at least two items of each of two intents (§5.1), so today it would be held as unsure.
+
 ### 4.4 Protected folders inside other folders
 
 If a folder contains a protected folder at any depth, it is not moved automatically, even with one theme. It is held for review, and the reason names the protected folder. If the user chooses **Keep together**, the whole folder moves, including the project.
@@ -127,6 +138,8 @@ Packages such as `.app` or `.pages` do not trigger this. They are safe to move i
 ## 5. The theme test
 
 The checks run in order, and the first one that gives an answer wins.
+
+**Today:** check 4 is phase 3 and is not built, so a folder the rules cannot settle is unsure. Folders are therefore seldom opened without the user's choice.
 
 | # | Check | Result |
 |---|---|---|
