@@ -23,7 +23,7 @@ You need a paid Apple Developer membership.
    SIGN_IDENTITY="Developer ID Application: NAME (TEAMID)" NOTARY_PROFILE=file-organizer ./FileOrganizerApp/scripts/release.sh 1.0.0
    ```
 
-3. Open the app from `dist/1.0.0/` and try a dry run and an undo.
+3. Open the app from `dist/1.0.0/` and try a dry run and an undo. With **Debug Logging** on, the "Debug logging on" line in `debug.log` must show the new version. See [Logs](../FileOrganizerApp/Docs/Guides/LOGS.md).
 4. Push the tag the script names, and attach the zip and its `.sha256` file to a GitHub release.
 
 The script stops when there are uncommitted changes, when you are not on the latest `main`, or when `dist/<version>` exists. The build number is the number of commits.

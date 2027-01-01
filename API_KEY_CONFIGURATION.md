@@ -159,7 +159,7 @@ let llmService = OllamaLLMService(
 ## 🔒 Security Best Practices
 
 - Keys are stored in the Keychain under `com.fileorganizer.app`, for this Mac only. They are not synced to iCloud.
-- Keys are never written to the error log.
+- Keys are never written to the [logs](FileOrganizerApp/Docs/Guides/LOGS.md).
 - Tests never use the keys saved in the app.
 - Before anything goes to OpenAI or Anthropic, the app shows how many items it would send and about what that costs.
 
@@ -202,8 +202,8 @@ let llmService = OllamaLLMService(
 ### Service Not Available in UI
 
 - Check if API key is configured
-- If you set the key in Terminal, check that you used the right name (see above) and restart the app
 - Check the reason shown under **Needs Review**: failed requests are listed there
+- To see each request and its HTTP status, turn on **Debug Logging** in Settings. See [Logs](FileOrganizerApp/Docs/Guides/LOGS.md)
 
 ### Rate Limiting
 

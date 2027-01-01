@@ -9,7 +9,7 @@ A macOS app for organizing files with **AI-powered classification**. Built with 
 | **AI Classification** | Sort files and whole folders with Ollama, OpenAI, or Anthropic. Review first, undo after |
 | **Duplicate Checker** | Find duplicate files across folders, show them in Finder, and move extra copies to the Trash |
 | **iCloud File Browser** | Placeholder; lists nothing yet |
-| **Settings** | API keys, your profile, known people |
+| **Settings** | API keys, your profile, known people, logs |
 
 ## Requirements
 
@@ -79,7 +79,8 @@ FileOrganizerApp/
 │       │   ├── Evaluation/     # Harness, compare, config
 │       │   ├── Folders/        # Whole folders, system folders
 │       │   └── LLM/            # Ollama, OpenAI, Anthropic
-│       ├── Storage/            # Profiles, labels
+│       ├── Storage/            # Profiles, labels, API keys
+│       ├── Utilities/          # Logs, CSV
 │       └── Constants/          # Taxonomy, regions
 ├── Tests/                      # XCTest suites
 ├── .github/workflows/          # CI: build and test on GitHub
@@ -102,6 +103,7 @@ All project documentation is indexed here. Start with the section that matches y
 | [Offline Classification Guide](FileOrganizerApp/Docs/Guides/OFFLINE_CLASSIFICATION_GUIDE.md) | Install, run offline, troubleshoot |
 | [How Ollama Works](FileOrganizerApp/Docs/Guides/HOW_OLLAMA_WORKS.md) | Local LLM setup and behavior |
 | [API Key Configuration](API_KEY_CONFIGURATION.md) | OpenAI and Anthropic key setup |
+| [Logs](FileOrganizerApp/Docs/Guides/LOGS.md) | Where the logs are, what they hold, debug logging, size limits |
 | [LLM Classification Requirements](FileOrganizerApp/Docs/Guides/LLM_CLASSIFICATION_REQUIREMENTS.md) | What the app must do, and what is done |
 
 ### Architecture & design
@@ -170,6 +172,8 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 **Nothing moves unseen:** every run is a dry run first, and a move can be undone.
 
+**Logs:** Errors are saved in `~/Library/Logs/FileOrganizerApp`, without file names, contents or keys. For more detail, turn on **Debug Logging** in Settings. See [Logs](FileOrganizerApp/Docs/Guides/LOGS.md).
+
 **When the AI fails:** the file is not guessed by rules. It is listed under Needs Review with the reason and stays where it is. `FallbackClassifier` (filename, preview and extension rules) is used only by the evaluation tools and tests.
 
 **Evaluation phases:**
@@ -185,7 +189,7 @@ EVAL_FOLDER=~/Downloads swift test --filter ClassifierComparisonTests.testCompar
 
 ## Implementation status
 
-**Done:** AI classification, dry run with review, undo, whole folders, system folder protection, person and region filing, learning from corrections, duplicate checker, evaluation harness and comparison.
+**Done:** AI classification, dry run with review, undo, whole folders, system folder protection, person and region filing, learning from corrections, duplicate checker, error and debug logs, evaluation harness and comparison.
 
 **Not working:** iCloud File Browser (placeholder).
 
