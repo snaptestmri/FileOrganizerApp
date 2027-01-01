@@ -55,15 +55,18 @@ enum CloudRequest {
         while true {
             tries += 1
             var askedToWait: Double?
+            let start = Date()
             do {
                 let (data, response) = try await attempt()
                 let http = response as? HTTPURLResponse
+                DebugLog.shared.write("try \(tries): HTTP \(http?.statusCode ?? 0) after \(DebugLog.seconds(since: start))")
                 askedToWait = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
                 return try read(data, http?.statusCode ?? 0)
             } catch {
                 // Up to a second extra, so files sent together do not all come back together.
                 let delay = askedToWait ?? pow(2, Double(tries)) + Double.random(in: 0..<1)
                 guard isTemporary(error), tries < maxTries, delay <= longestWait else { throw error }
+                DebugLog.shared.write("try \(tries) failed (\(ErrorLog.describe(error))), next in \(String(format: "%.1f", max(0, delay))) s")
                 try await wait(max(0, delay))
             }
         }

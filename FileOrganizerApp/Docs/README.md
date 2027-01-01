@@ -27,6 +27,7 @@ API_KEY_CONFIGURATION.md
 | **Developers** | [Architecture/DESIGN_DOCUMENT.md](Architecture/DESIGN_DOCUMENT.md) |
 | **Testing / eval** | [Testing/EVALUATION.md](Testing/EVALUATION.md) |
 | **Tuning Ollama** | [Tuning/TUNING_OLLAMA_CLASSIFIER.md](Tuning/TUNING_OLLAMA_CLASSIFIER.md) |
+| **Logs** | [Guides/LOGS.md](Guides/LOGS.md) |
 | **API keys** | [API Key Configuration](../../API_KEY_CONFIGURATION.md) |
 | **Best practices** | [Best Practices](../../Docs/Guides/BEST_PRACTICES.md) |
 

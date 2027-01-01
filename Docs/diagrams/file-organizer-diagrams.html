@@ -167,6 +167,7 @@ flowchart TB
     LS["LabelStore<br/>your corrections"]
     FDS["FolderDecisionStore<br/>your folder choices"]
     KEYS["API keys<br/>Keychain"]
+    LOGS["ErrorLog · DebugLog<br/>~/Library/Logs"]
   end
   FSDISK[("Chosen folder<br/>on disk")]
   MLOG[(".fileorganizer/<br/>move logs")]
@@ -190,10 +191,12 @@ flowchart TB
   AIM --> OP --> PS
   AIM --> DRY
   AIM --> FSDISK & MLOG
+  AIM & FCM --> LOGS
 </pre></div>
       <div class="notes">
         <div><b>One seam for AI.</b> All services implement <code>generateCompletion(prompt:) async throws -&gt; String</code>. There is no rule-based service: if the AI fails, the item waits for review.</div>
         <div><b>Organized in place.</b> Items go into subfolders of the folder you picked. The move log is there too, in a hidden <code>.fileorganizer/</code> folder that later scans skip.</div>
+        <div><b>Logs.</b> Errors are always saved, each step of a run only while <b>Debug Logging</b> is on. Neither holds file names, contents or keys. At most four files, about 11 MB. Move logs are separate, hold file names, and stay until the run is undone.</div>
         <div><b>Privacy boundary.</b> <code>FileMetadata.fullPath</code> is always <code>nil</code>. The AI gets the name, extension, parent folder, siblings, up to 500 characters of text, the download site, and your name and region. Known people are named only for files that mention them.</div>
       </div>
       <span class="src">Models/Services/**, Models/Storage/*.swift, Views/ContentView.swift, Views/AIClassificationView.swift</span>

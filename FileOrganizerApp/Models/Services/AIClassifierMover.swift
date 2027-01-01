@@ -270,6 +270,17 @@ struct UndoResults {
         /// The log points outside the organized folder, where undo never goes.
         case outside
         case failed(String)
+
+        /// Without the message of `failed`, which can name files.
+        var logText: String {
+            switch self {
+            case .missing: return "it is no longer there"
+            case .nameTaken: return "another item is at the original place"
+            case .laterRun: return "a later run used the same place"
+            case .outside: return "the log points outside the folder"
+            case .failed: return "it failed"
+            }
+        }
     }
 
     /// An item that did not go back. It stays in the log, so undo can be tried again.
@@ -326,6 +337,8 @@ class AIClassifierMover {
     var confirmSending: (([FileMetadata]) async -> Bool)?
     /// Why the rest of the current `classifyAll` is not sent. Nil while it is.
     private var notSending: String?
+    /// Numbers that stand for paths in the debug log.
+    private var logNumbers: [String: Int] = [:]
     /// Items in a row without any answer after which the service counts as down.
     private static let failuresBeforeStopping = 5
 
@@ -386,6 +399,62 @@ class AIClassifierMover {
         progressCallback: @escaping (Int, Int, String, String?) -> Void = { _, _, _, _ in },
         classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void = { _, _, _ in }
     ) async throws -> [PlannedMove] {
+        let start = Date()
+        DebugLog.shared.write("Run started: \(classificationManager.serviceName), \(known.count) earlier answers")
+        do {
+            let items = try await classifyItems(reusing: known, progressCallback: progressCallback,
+                                                classificationCallback: classificationCallback)
+            DebugLog.shared.write("Run finished: \(items.count) items, \(items.filter(\.isUnanswered).count) without an answer, \(DebugLog.seconds(since: start))")
+            return items
+        } catch {
+            DebugLog.shared.write("Run ended early: \(error is CancellationError ? "stopped or not sent" : ErrorLog.describe(error)), \(DebugLog.seconds(since: start))")
+            throw error
+        }
+    }
+
+    /// The item's name in the debug log. It stays the same for as long as this mover is used.
+    private func logName(of url: URL) -> String {
+        let number = logNumbers[url.path] ?? logNumbers.count + 1
+        logNumbers[url.path] = number
+        return "item \(number)"
+    }
+
+    private func logReading(of file: URL, metadata: FileMetadata?, since start: Date) {
+        guard DebugLog.shared.isOn else { return }
+        // A made-up type holds the file's ending, which can be anything.
+        let type = metadata?.fileType.map { $0.hasPrefix("dyn.") ? "unknown" : $0 } ?? "unknown"
+        let outcome: String
+        if let text = metadata?.contentPreview {
+            outcome = "\(text.count) characters of text"
+        } else if metadata == nil {
+            outcome = "NOT READ, its details are not available"
+        } else if !FileManager.default.isReadableFile(atPath: file.path) {
+            outcome = "no text, no permission to read it"
+        } else {
+            outcome = metadata?.fileSize == 0 ? "no text, it is empty" : "no text found"
+        }
+        DebugLog.shared.write("\(logName(of: file)): type \(type), \(outcome), \(DebugLog.seconds(since: start))")
+    }
+
+    private func logReview(of item: PlannedMove) {
+        guard DebugLog.shared.isOn else { return }
+        var reasons: [String] = []
+        if item.isUnanswered {
+            reasons.append("no answer")
+        } else if item.classification.needsReview, !item.confirmed {
+            reasons.append("low confidence or an unusable answer")
+        }
+        if item.folder?.hold != nil, !item.confirmed { reasons.append("the folder needs a choice") }
+        if item.suggestedName != nil { reasons.append("a person who is not known") }
+        if item.suggestedRegion != nil { reasons.append("a region that is not certain") }
+        if !reasons.isEmpty { DebugLog.shared.write("\(logName(of: item.source)): held for review, \(reasons.joined(separator: ", "))") }
+    }
+
+    private func classifyItems(
+        reusing known: [PlannedMove],
+        progressCallback: @escaping (Int, Int, String, String?) -> Void,
+        classificationCallback: @escaping (FileMetadata, ClassificationResult, OrganizeDestination) -> Void
+    ) async throws -> [PlannedMove] {
         let tree = FolderTree.read(sourceFolder, structure: filingStructure)
         let planner = FolderPlanner(judge: themeJudge, decisions: folderDecisions?.decisions(for: sourceFolder) ?? [:])
         let folderPlan = await planner.plan(tree)
@@ -398,7 +467,10 @@ class AIClassifierMover {
         var fileMetadata: [(URL, FileMetadata)] = []
         for file in folderPlan.looseFiles where knownFiles[file.path] == nil {
             try Task.checkCancellation()
-            if let metadata = FileMetadata.extract(from: file, includePreview: true, maxPreviewLength: 500) {
+            let start = Date()
+            let extracted = FileMetadata.extract(from: file, includePreview: true, maxPreviewLength: 500)
+            logReading(of: file, metadata: extracted, since: start)
+            if let metadata = extracted {
                 if let item = filedEntry(source: file, metadata: metadata) {
                     all.append(item)
                 } else {
@@ -415,10 +487,12 @@ class AIClassifierMover {
             + fileMetadata.map(\.1).filter { classificationManager.savedAnswer(for: $0) == nil }
         stoppedAsking = nil
         notSending = nil
+        DebugLog.shared.write("Found \(folderPlan.looseFiles.count) loose files and \(folderPlan.bundles.count) whole folders; \(folderPlan.opened.count) folders opened, \(folderPlan.leftInPlace.count) left alone; \(toSend.count) items to ask about")
         if !toSend.isEmpty, let confirmSending, await !confirmSending(toSend) {
             // Without earlier answers there is nothing to show. With them, the new items wait for "Ask Again".
             if known.isEmpty { throw CancellationError() }
             notSending = "Not sent to the AI, because you chose not to"
+            DebugLog.shared.write("Sending was declined; earlier answers are kept")
         }
         try Task.checkCancellation()
 
@@ -440,7 +514,8 @@ class AIClassifierMover {
         for bundle in folderPlan.bundles {
             try Task.checkCancellation()
             let known = knownFolders[bundle.members.map(\.path)]
-            let item = await entry(for: bundle, known: known)
+            let item = await DebugLog.$item.withValue(logName(of: bundle.members[0].url)) { await entry(for: bundle, known: known) }
+            logReview(of: item)
             // Stopped requests come back as failures, not as errors. They must not become a dry run.
             try Task.checkCancellation()
             if known == nil, notSending == nil { check([item.classification]) }
@@ -459,7 +534,7 @@ class AIClassifierMover {
             if let notSending {
                 classifications = batch.map { classificationManager.resultWithoutAsking(for: $0.1, because: notSending) }
             } else {
-                classifications = await classificationManager.classifyFiles(batch.map { $0.1 })
+                classifications = await classificationManager.classifyFiles(batch.map { $0.1 }, items: batch.map { logName(of: $0.0) })
                 check(classifications)
             }
             try Task.checkCancellation()
@@ -471,6 +546,7 @@ class AIClassifierMover {
                     continue
                 }
                 let item = entry(source: fileURL, metadata: metadata, classification: classifications[index])
+                logReview(of: item)
                 progressCallback(processed, totalFiles, fileURL.lastPathComponent, item.relativePath)
                 classificationCallback(metadata, item.classification, item.destination)
                 all.append(item)
@@ -753,11 +829,13 @@ class AIClassifierMover {
         var errors = 0
         var duplicates = 0
 
+        DebugLog.shared.write("Move started: \(plan.count) items")
         for (i, item) in plan.enumerated() {
             progressCallback(i + 1, plan.count, item.fileName)
             let sources = item.folder?.members ?? [item.source]
             // A folder that changed since the dry run is not the one the user reviewed.
             guard sources.allSatisfy({ fm.fileExists(atPath: $0.path) }), item.folder?.isUnchanged ?? true else {
+                DebugLog.shared.write("\(logName(of: item.source)): skipped, it is gone or changed since the dry run")
                 skipped += sources.count
                 continue
             }
@@ -768,6 +846,7 @@ class AIClassifierMover {
                                           : FileScanning.folderPlacement(of: source, in: item.targetFolder) {
                 case .identicalExists:
                     duplicates += 1
+                    DebugLog.shared.write("\(logName(of: source)): left alone, an identical one is already there")
                     continue
                 case .moveTo(let url):
                     target = url
@@ -776,6 +855,7 @@ class AIClassifierMover {
                 // A category folder can be a link to somewhere else. Undo would not follow it, so neither does this.
                 guard log.allows(record) else {
                     errors += 1
+                    DebugLog.shared.write("\(logName(of: source)): not moved")
                     print("Not moved, because it would leave the folder: \(item.fileName)")
                     ErrorLog.shared.record("Moving an item", "its category folder leads outside the organized folder")
                     continue
@@ -789,10 +869,12 @@ class AIClassifierMover {
                     try fm.moveItem(at: source, to: target)
                     log.entries.append(record)
                     moved += 1
+                    DebugLog.shared.write("\(logName(of: source)): moved")
                     // Don't leave behind source folders this move emptied.
                     FileScanning.removeEmptyFolders(from: source.deletingLastPathComponent(), upTo: sourceFolder)
                 } catch {
                     errors += 1
+                    DebugLog.shared.write("\(logName(of: source)): not moved")
                     // Don't leave behind a folder made for a file that never arrived.
                     FileScanning.removeEmptyFolders(from: item.targetFolder, upTo: sourceFolder)
                     print("Error moving file \(item.fileName): \(error.localizedDescription)")
@@ -802,6 +884,7 @@ class AIClassifierMover {
         }
 
         let logURL = journal?.finish(with: log, in: sourceFolder)
+        DebugLog.shared.write("Move finished: \(moved) moved, \(skipped) skipped, \(duplicates) already there, \(errors) failed, \(DebugLog.seconds(since: startTime))")
         try? folderDecisions?.forgetMissingFolders(in: sourceFolder)
 
         let results = FileMoveResults(
@@ -831,10 +914,14 @@ class AIClassifierMover {
         var skipped: [UndoResults.Skipped] = []
         var remaining: [MoveLog.Entry] = []
 
-        for entry in log.entries.reversed() {
+        let start = Date()
+        DebugLog.shared.write("Undo started: \(log.entries.count) items")
+
+        for (index, entry) in log.entries.reversed().enumerated() {
             let current = URL(fileURLWithPath: entry.to)
             let original = URL(fileURLWithPath: entry.from)
             func skip(_ reason: UndoResults.Reason) {
+                DebugLog.shared.write("undo \(index + 1): not moved back, \(reason.logText)")
                 remaining.append(entry)
                 skipped.append(.init(name: current.lastPathComponent,
                                      folder: DryRunReport.display(folders.relativeFolder(of: current.deletingLastPathComponent())),
@@ -870,6 +957,7 @@ class AIClassifierMover {
             try? rest.save(to: logURL)
         }
 
+        DebugLog.shared.write("Undo finished: \(restored) moved back, \(skipped.count) not, \(DebugLog.seconds(since: start))")
         return UndoResults(restored: restored, skipped: skipped)
     }
 

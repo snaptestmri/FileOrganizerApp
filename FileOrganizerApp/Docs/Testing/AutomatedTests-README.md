@@ -28,6 +28,7 @@ Tests use stub services and temporary folders. No test moves files outside them.
 | `CloudConfirmationTests` | Nothing is sent to a cloud service before the user agrees |
 | `UntrustedTextTests` | Files that try to give the AI orders |
 | `ErrorLogTests` | The error log, and what it leaves out |
+| `DebugLogTests` | The debug log: off by default, follows items by number, and what it leaves out |
 | `CSVTests` | Exports that a spreadsheet cannot run |
 | `ProfileStoreTests` | Where the profile is kept, moving old files there, damaged files |
 | `MoveReviewAndUndoTests` | Nothing moves before confirming; the log; undo; interrupted runs |

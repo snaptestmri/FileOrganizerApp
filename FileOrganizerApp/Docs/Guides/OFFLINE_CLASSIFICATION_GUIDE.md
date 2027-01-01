@@ -73,6 +73,10 @@ Ollama stopped or gave no usable answer during the run. The reason on each file 
 
 The first file is slower because the model has to load. The app sends 10 files at a time and waits up to 2 minutes for each, with 2 retries. Close other heavy apps, or organize a smaller folder first. A smaller model is faster but less accurate; the model is set in code, see [Tuning](../Tuning/TUNING_OLLAMA_CLASSIFIER.md).
 
+### Something else
+
+Turn on **Debug Logging** in Settings, repeat what went wrong, and press **Show Logs**. See [Logs](LOGS.md).
+
 ## See also
 
 - [How Ollama Works](HOW_OLLAMA_WORKS.md)

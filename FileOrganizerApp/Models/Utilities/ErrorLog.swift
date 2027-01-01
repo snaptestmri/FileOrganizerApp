@@ -9,17 +9,13 @@ final class ErrorLog {
     static let defaultFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Logs/FileOrganizerApp", isDirectory: true)
 
-    private(set) var fileURL: URL?
-    private let maxBytes: Int
-    private let queue = DispatchQueue(label: "ErrorLog")
+    var fileURL: URL? { file.fileURL }
+    private let file: LogFile
     private let system = Logger(subsystem: "com.fileorganizer.app", category: "errors")
 
-    /// When the file is larger than `maxBytes`, it becomes `errors.old.log` and a new one starts.
-    init(maxBytes: Int = 512 * 1024) { self.maxBytes = maxBytes }
+    init(maxBytes: Int = 512 * 1024) { file = LogFile(name: "errors", maxBytes: maxBytes) }
 
-    func keep(in folder: URL) {
-        queue.sync { fileURL = folder.appendingPathComponent("errors.log") }
-    }
+    func keep(in folder: URL) { file.keep(in: folder) }
 
     func record(_ task: String, _ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -29,24 +25,8 @@ final class ErrorLog {
     /// `detail` must not hold anything from the user's files.
     func record(_ task: String, _ detail: String) {
         system.error("\(task, privacy: .public): \(detail, privacy: .public)")
-        queue.sync {
-            guard let fileURL else { return }
-            let line = Data("\(Date().ISO8601Format())  \(task): \(detail)\n".utf8)
-            let fm = FileManager.default
-            try? fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let size = try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? Int, size > maxBytes {
-                let old = fileURL.deletingLastPathComponent().appendingPathComponent("errors.old.log")
-                try? fm.removeItem(at: old)
-                try? fm.moveItem(at: fileURL, to: old)
-            }
-            if !fm.fileExists(atPath: fileURL.path) {
-                fm.createFile(atPath: fileURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
-            }
-            guard let handle = try? FileHandle(forWritingTo: fileURL) else { return }
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: line)
-        }
+        file.write("\(task): \(detail)")
+        DebugLog.shared.write("ERROR \(task): \(detail)")
     }
 
     /// The kind of error only. Descriptions can name files or quote a service's answer.

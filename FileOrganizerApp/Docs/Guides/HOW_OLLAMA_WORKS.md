@@ -85,6 +85,8 @@ Run the app from a terminal with `swift run`. For each file it prints the answer
 
 To see the exact prompt, print the result of `buildPrompt(metadata:preCategory:)` in [ClassificationPromptBuilder.swift](../../Models/Services/Classification/ClassificationPromptBuilder.swift).
 
+For an installed app, turn on **Debug Logging** in Settings. It saves each request, how long it took, and retries, without file names. See [Logs](LOGS.md).
+
 ## See also
 
 - [Offline Classification Guide](OFFLINE_CLASSIFICATION_GUIDE.md) for setup

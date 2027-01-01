@@ -54,6 +54,13 @@ Run the dry run again. The file you changed gets your answer, and your folder ch
 4. Press **Move to Trash** on one of them. It is in the Trash, the other is still in its folder, and the group is gone from the list.
 5. Put the file back from the Trash and scan again. Edit one copy in another app, then press **Move to Trash** on it. The app says it changed and keeps it.
 
+## 8. Logs
+
+1. In **Settings**, turn on **Debug Logging**. Do a dry run, a move and an undo on the copy.
+2. Press **Show Logs**. Finder selects `debug.log`, and `errors.log` if anything failed.
+3. Open `debug.log`. It lists the run, each item by number, the move and the undo. No file or folder names are in it.
+4. Turn **Debug Logging** off and do another dry run. `debug.log` gets no new lines.
+
 ## Check answers from the terminal
 
 This prints answers for a few files without the app. It moves nothing.

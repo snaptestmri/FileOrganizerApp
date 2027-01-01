@@ -22,72 +22,22 @@ This document outlines best practices for maintaining and extending the File Org
 ## Logging & Observability
 
 ### Current State
-- **Issue**: Using `print()` statements throughout the codebase
-- **Problem**: No log levels, no structured logging, difficult to filter/debug in production
+- `ErrorLog` saves what went wrong. `DebugLog` saves each step of a run while the user has it turned on. See [Logs](../../FileOrganizerApp/Docs/Guides/LOGS.md).
+- **Issue**: many `print()` statements remain. They show file names in Terminal when the app runs with `swift run`.
 
 ### Best Practices
 
-#### 1. Use a Proper Logging Framework
-
-**Recommended**: Create a `Logger` utility or use `os.log` (Apple's unified logging)
-
 ```swift
-import os.log
+// A failure: keeps the kind of error only
+ErrorLog.shared.record("Moving an item", error)
 
-enum LogLevel {
-    case debug, info, warning, error
-}
-
-struct AppLogger {
-    private static let subsystem = "com.fileorganizer.app"
-    private static let category = "FileClassification"
-    
-    static func log(_ level: LogLevel, _ message: String, file: String = #file, function: String = #function, line: Int = #line) {
-        let logger = Logger(subsystem: subsystem, category: category)
-        let fileName = (file as NSString).lastPathComponent
-        
-        switch level {
-        case .debug:
-            logger.debug("\(fileName):\(line) [\(function)] \(message)")
-        case .info:
-            logger.info("\(fileName):\(line) [\(function)] \(message)")
-        case .warning:
-            logger.warning("\(fileName):\(line) [\(function)] \(message)")
-        case .error:
-            logger.error("\(fileName):\(line) [\(function)] \(message)")
-        }
-    }
-}
-
-// Usage:
-AppLogger.log(.info, "Classification started for \(fileName)")
-AppLogger.log(.error, "Failed to parse LLM response: \(error.localizedDescription)")
+// A step: worked out only while debug logging is on
+DebugLog.shared.write("Move finished: \(moved) moved, \(errors) failed")
 ```
 
-#### 2. Replace All `print()` Statements
-
-**Action Items**:
-- [ ] Replace `print("⚠️ LLM classification failed: \(error)")` with `AppLogger.log(.warning, ...)`
-- [ ] Replace `print("📊 Created experiment: \(name)")` with `AppLogger.log(.info, ...)`
-- [ ] Add log levels based on severity
-- [ ] Use structured logging for telemetry events
-
-#### 3. Add Logging to Critical Operations
-
-```swift
-// In FileClassificationManager
-func classifyFile(_ metadata: FileMetadata) async -> ClassificationResult {
-    AppLogger.log(.info, "Starting classification for: \(metadata.fileName)")
-    let startTime = Date()
-    
-    // ... classification logic ...
-    
-    let duration = Date().timeIntervalSince(startTime)
-    AppLogger.log(.info, "Classification completed in \(duration)s with confidence \(result.confidence)")
-    
-    return result
-}
-```
+- Never write a file, folder or person's name, a path, file text, a prompt or a key. Error descriptions can hold names too, so use `ErrorLog.describe(_:)`.
+- Call items by number. `DebugLog.$item.withValue("item 12") { … }` puts it in front of each line written inside.
+- Replace a `print()` with one of these when you change the code around it.
 
 ---
 
@@ -116,7 +66,7 @@ do {
 do {
     try someOperation()
 } catch {
-    AppLogger.log(.error, "Operation failed: \(error.localizedDescription)")
+    ErrorLog.shared.record("Doing the operation", error)
     // Either propagate, handle, or log with context
     throw error // or handle appropriately
 }
@@ -159,7 +109,7 @@ func classifyWithRetry(_ metadata: FileMetadata, maxRetries: Int = 3) async thro
             if attempt < maxRetries {
                 let delay = pow(2.0, Double(attempt)) // Exponential backoff
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                AppLogger.log(.warning, "Retry attempt \(attempt + 1)/\(maxRetries) for \(metadata.fileName)")
+                DebugLog.shared.write("try \(attempt + 1) of \(maxRetries) failed")
             }
         }
     }
@@ -193,9 +143,7 @@ print("API Key: \(apiKey)") // NEVER DO THIS
 
 **Good**:
 ```swift
-AppLogger.log(.info, "Using API key for service: \(serviceName)")
-// Or mask it:
-AppLogger.log(.info, "API key: \(String(apiKey.prefix(4)) + "****")")
+DebugLog.shared.write("Using \(serviceName)")
 ```
 
 #### 3. Validate File Paths Before Processing
@@ -832,7 +780,7 @@ func accessFile(_ url: URL) throws -> Data {
 ## Summary: Priority Action Items
 
 ### High Priority
-1. **Replace `print()` with proper logging** (82 instances)
+1. **Replace the remaining `print()` statements** with `ErrorLog` or `DebugLog`
 2. ~~**Store API keys in Keychain**~~ (done)
 3. **Remove `fatalError`** from production code
 4. **Add rate limiting** for API calls

@@ -87,7 +87,8 @@ Theme rules (R5) decide only whether a folder has one theme. They do not choose 
 | P8 | Files that are already filed are not sent to the AI again, unless the user asks. | ✅ |
 | P9 | Nothing goes to a cloud service before the user has seen how many items and the estimated cost, and agreed. | ✅ |
 | P10 | Text in a file is never treated as instructions. A file that seems to give the AI orders waits for review. | ✅ |
-| P11 | The error log holds no file names, contents or keys. | ✅ |
+| P11 | The error log and the debug log hold no file names, contents or keys. | ✅ |
+| P12 | The debug log is off until the user turns it on. | ✅ |
 
 The user's name, aliases and home region are also part of the prompt. A known person is included only when the file's name or text mentions them.
 
@@ -112,6 +113,7 @@ The user's name, aliases and home region are also part of the prompt. A known pe
 | T1 | Find files with identical content across one or more folders and their subfolders. | ✅ |
 | T1a | Show any copy in Finder or move it to the Trash. The copies are checked again first, and the last one is never trashed. | ✅ |
 | T2 | iCloud File Browser. | ⬜ The page exists but lists nothing |
+| T3 | Save errors, and on request each step of a run, in [logs](LOGS.md) of limited size. | ✅ |
 
 ---
 

@@ -55,7 +55,14 @@ Models/
 │
 ├── Storage/
 │   ├── LabelStore.swift              # Corrections and confirmations
-│   └── ProfileStore.swift            # Profile and known people
+│   ├── ProfileStore.swift            # Profile and known people
+│   └── APIKeyStore.swift             # API keys, in the Keychain
+│
+├── Utilities/
+│   ├── ErrorLog.swift                # What went wrong
+│   ├── DebugLog.swift                # Each step of a run, when turned on
+│   ├── LogFile.swift                 # Writes both; starts a new file when one is full
+│   └── CSV.swift                     # Exports that a spreadsheet cannot run
 │
 └── Constants/
     ├── ClassificationConstants.swift # The folders; corrections of AI mistakes
@@ -64,5 +71,7 @@ Models/
 ```
 
 Swift Package Manager picks up new files here by itself.
+
+What the logs hold: [Logs](../Docs/Guides/LOGS.md).
 
 How the parts work together: [Design Document](../Docs/Architecture/DESIGN_DOCUMENT.md).
